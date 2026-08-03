@@ -1,0 +1,26 @@
+{
+  "ModId": "p4g64.P5Controls64",
+  "ModName": "P5 Battle Controls 64-bit",
+  "ModAuthor": "seyleonhart",
+  "ModVersion": "1.0.0",
+  "ModDescription": "64-bit Reloaded-II port of Persona 5-style battle controls for Persona 4 Golden.",
+  "ModDll": "p4g64.P5Controls64.dll",
+  "ModIcon": "Preview.png",
+  "ModR2RManagedDll32": "",
+  "ModR2RManagedDll64": "x64/p4g64.P5Controls64.dll",
+  "ModNativeDll32": "",
+  "ModNativeDll64": "",
+  "IsLibrary": false,
+  "ReleaseMetadataFileName": "p4g64.P5Controls64.ReleaseMetadata.json",
+  "PluginData": {},
+  "IsUniversalMod": false,
+  "ModDependencies": [
+    "reloaded.sharedlib.hooks",
+    "p4g64.InputLibrary64"
+  ],
+  "OptionalDependencies": [],
+  "SupportedAppId": [
+    "p4g.exe"
+  ],
+  "ProjectUrl": "https://gamebanana.com/mods/699816"
+}

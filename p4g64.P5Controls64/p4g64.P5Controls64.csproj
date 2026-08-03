@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <OutputPath>$(RELOADEDIIMODS)/p4g64.P5Controls64</OutputPath>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+
+    <!-- IL Trimming Support for Framework Dependent Apps. Unofficial.
+         If you set this to true, trimming will be enabled when you publish the mod.
+         Test trimming with: `BuildLinked.ps1` in PowerShell. -->
+    <ReloadedILLink>false</ReloadedILLink>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Release distributions intentionally contain no debugging symbols. -->
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ReloadedLinkRoots Include="p4g64.P5Controls64" />
+    <!-- Add assemblies to be trimmed. You might need to add their dependencies too!  -->
+    <!-- <ReloadedLinkAssemblies Include="Reloaded.Memory" /> -->
+  </ItemGroup>
+
+  <Import Project="Reloaded.Trimming.targets" />
+  <Import Project="Reloaded.Checks.targets" />
+
+  <ItemGroup>
+    <None Remove="ModConfig.json" />
+    <None Remove="Publish.ps1" />
+    <None Remove="BuildLinked.ps1" />
+    <None Remove="Reloaded.Trimming.targets" />
+    <None Remove="Reloaded.Checks.targets" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="ModConfig.json">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </Content>
+    <None Update="Preview.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!--
+    Keep source documentation in the repository, but never place Markdown or
+    PDB files in a compiled Reloaded-II mod directory or publish directory.
+  -->
+  <Target Name="RemoveDevelopmentArtifactsFromModOutput"
+          AfterTargets="CopyFilesToOutputDirectory;Publish">
+    <ItemGroup>
+      <_ModDevelopmentArtifact Include="$(OutDir)**\*.pdb" />
+      <_ModDevelopmentArtifact Include="$(OutDir)**\*.md" />
+      <_ModDevelopmentArtifact Include="$(PublishDir)**\*.pdb"
+                               Condition="'$(PublishDir)' != ''" />
+      <_ModDevelopmentArtifact Include="$(PublishDir)**\*.md"
+                               Condition="'$(PublishDir)' != ''" />
+    </ItemGroup>
+    <Delete Files="@(_ModDevelopmentArtifact)"
+            TreatErrorsAsWarnings="false" />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="9.0.3" />
+    <PackageReference Include="Reloaded.Mod.Interfaces" Version="2.4.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Reloaded.Hooks.Definitions" Version="1.15.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Reloaded.SharedLib.Hooks" Version="1.9.0" />
+  </ItemGroup>
+</Project>
