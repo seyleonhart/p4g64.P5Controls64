@@ -91,7 +91,6 @@ public class Mod : ModBase
             _inputLibrary = new InputLibraryBridge(_modLoader, _logger, _prefix);
             _inputLibrary.InputReceived += OnInputReceived;
             _inputLibrary.Start();
-            _logger.WriteLine($"{_prefix} Milestones 1-6 initialized from confirmed AA v22.5.28a.");
             _logger.WriteLine($"{_prefix} Persona policy: {_configuration.PersonaSwitchRules}.");
         }
         catch (Exception ex)
