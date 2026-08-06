@@ -6,11 +6,6 @@ using Reloaded.Mod.Interfaces;
 
 namespace p4g64.P5Controls64.Diagnostics;
 
-/// <summary>
-/// Synchronous, auto-flushed battle trace used by diagnostic builds.
-/// The file remains readable while P4G is running and should preserve the
-/// final completed trace line even if the process terminates immediately.
-/// </summary>
 public sealed class BattleTrace : IDisposable
 {
     private readonly object _sync = new();
@@ -77,7 +72,7 @@ public sealed class BattleTrace : IDisposable
         }
         catch
         {
-            // Diagnostic logging must never alter native callback behavior.
+            //
         }
     }
 

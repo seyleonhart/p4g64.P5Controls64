@@ -89,8 +89,6 @@ public sealed record GameAddresses(
             0x0FD24D,
             [0x0F, 0xBA, 0xE0, 0x0D, 0x73, 0x07]);
 
-        // Exact menu-specific outer render calls used to scope the shared
-        // Rush Start controller glyph selector.
         nint rushStartMainGlyphCall = scanner.ResolveRva(
             "Rush Start main-menu glyph render call",
             0x0E9B94,
@@ -126,15 +124,11 @@ public sealed record GameAddresses(
             0x0FD0A8,
             [0xE8, 0xD3, 0xD5, 0x15, 0x00]);
 
-        // Shared keyboard-glyph construction CALL. It is altered only while
-        // nested in the exact AOA/Follow-Up outer render context.
         nint keyboardGlyphCall = scanner.ResolveRva(
             "Keyboard prompt glyph construction call",
             0x259FCF,
             [0xE8, 0x7C, 0x07, 0x00, 0x00]);
 
-        // Shared controller selector. It is altered only while nested in a
-        // verified Rush Start, Rush Stop, or AOA/Follow-Up render context.
         nint controllerGlyph = scanner.ResolveRva(
             "Controller prompt glyph selector",
             0x25A4BD,
@@ -152,7 +146,7 @@ public sealed record GameAddresses(
 
         timer.Stop();
         logger.WriteLine(
-            $"{prefix} Confirmed v22.5.28a address map verified in {timer.ElapsedMilliseconds} ms:");
+            $"{prefix} Confirmed address map verified in {timer.ElapsedMilliseconds} ms:");
         logger.WriteLine($"{prefix}   ProcessedInput          = 0x{processedInput:X}");
         logger.WriteLine($"{prefix}   MergedInputTarget       = 0x{mergedInputTarget:X}");
         logger.WriteLine($"{prefix}   MenuSelectionRead       = 0x{menuSelection:X}");

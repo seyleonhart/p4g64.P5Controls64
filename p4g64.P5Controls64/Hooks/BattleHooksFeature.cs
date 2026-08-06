@@ -61,7 +61,6 @@ public sealed class BattleHooksFeature : IDisposable
     private readonly IAsmHook _rushCombinedInputHook;
     private readonly IAsmHook _rushPrimaryInputHook;
 
-    // Reverse wrappers must stay strongly referenced for the life of the hooks.
     private readonly IReverseWrapper<MenuSelectionCallback> _menuSelectionWrapper;
     private readonly IReverseWrapper<PersonaStateCallback> _personaStateWrapper;
     private readonly IReverseWrapper<SkillStateCallback> _skillStateWrapper;

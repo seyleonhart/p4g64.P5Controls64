@@ -1,10 +1,5 @@
 namespace p4g64.P5Controls64.Input;
 
-/// <summary>
-/// Fixed Persona 5-style attack-screen layout. Device identity is part of
-/// the command semantics; keyboard inputs must not be treated as anonymous
-/// emulated controller inputs.
-/// </summary>
 public static class BattleInputMap
 {
     public static BattleCommand ResolveAttackShortcut(InputDevice device, InputLibraryAction action)

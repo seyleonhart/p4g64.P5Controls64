@@ -42,50 +42,26 @@ public unsafe sealed class BattleRuntime
     private readonly ILogger _logger;
     private readonly string _prefix;
 
-    // InputLibrary64 emits the complete current mask for one device whenever
-    // that mask changes. Release-to-zero is reported as input=0. These
-    // snapshots are used only for source distinctions that native P4G loses.
-    // Ordinary battle commands stay on the frozen AA processed-input path.
-    // Volatile.Read/Interlocked provide the required ordering; the fields
-    // themselves stay non-volatile so ref-based atomic operations retain their
-    // documented semantics without CS0420 warnings.
     private int _keyboardInput;
     private int _controllerInput;
 
-    // The shared AOA/Follow-Up reader refreshes this short deadline while
-    // its prompt is visible. A time deadline is used because the merged-input
-    // writer can run multiple times in one rendered frame.
     private long _specialConfirmPromptBlockUntil;
-
-    // Optional prompt-render heartbeat supplied by PromptAndRushFeature.
-    // It is used only to keep keyboard Tab/controller Options from becoming
-    // Rush while the shared AOA/Follow-Up prompt is visible.
     private Func<bool>? _specialPromptGlyphHeartbeatReader;
-
-    // MergedInputWriter runs outside battle as well. Battle-only R1/shortcut
-    // rewriting is enabled only while one of the battle-specific hooks has
-    // executed recently, preventing stale battle state from swallowing E/R1
-    // during exploration camera control.
     private long _battleInputContextUntil;
 
-    // Set only by the authoritative main-command dispatcher. The Attack input
-    // reader itself is not sufficient evidence because it also runs beneath
-    // Skill, Item, Analysis, and Persona/status.
     private bool _attackForegroundConfirmed;
+    private bool _attackTargetActive;
+
+    public event Action<bool>? AttackTargetActiveChanged;
 
     private int _personaSwitchRules;
+    private int _switchFaceButtonLayout;
     private bool _debugLogging;
 
-    // Dynamic native-object accesses are fault-contained. Rejected reads and
-    // writes are counted and rate-limited in the debug log rather than risking
-    // an AccessViolationException from a stale heap/UI pointer.
     private long _lastGuardedAccessWarningAt;
     public uint GuardedReadRejectCount;
     public uint GuardedWriteRejectCount;
 
-    // Delayed work is bound to the battle-context pointer that created it. A
-    // later actor/context hook may replace that object during a transition; in
-    // that case stale work is discarded before it can write into a new battle.
     private nint _pendingMainCommandContext;
     private nint _returnToAttackAfterItemContext;
     private nint _returnToAttackAfterTacticsContext;
@@ -113,6 +89,22 @@ public unsafe sealed class BattleRuntime
     }
 
     public void SetDebugLogging(bool enabled) => _debugLogging = enabled;
+
+    public void SetSwitchFaceButtonLayout(bool enabled)
+    {
+        bool previous = Volatile.Read(ref _switchFaceButtonLayout) != 0;
+        Volatile.Write(ref _switchFaceButtonLayout, enabled ? 1 : 0);
+
+        if (_debugLogging && previous != enabled)
+        {
+            _logger.WriteLine(
+                $"{_prefix} Switch controller face-button layout: " +
+                $"{(enabled ? "Square=Persona, Triangle=Item" : "disabled")}.");
+        }
+    }
+
+    private bool UseSwitchFaceButtonLayout
+        => Volatile.Read(ref _switchFaceButtonLayout) != 0;
 
     public PersonaSwitchRules CurrentPersonaSwitchRules
         => (PersonaSwitchRules)System.Threading.Volatile.Read(ref _personaSwitchRules);
@@ -161,31 +153,11 @@ public unsafe sealed class BattleRuntime
     {
         MarkBattleInputContext();
 
-        // The prompt renderer/reader may run before or after the merged-input
-        // writer in a frame. Keep a generous short heartbeat and immediately
-        // clear any already-written synthetic Start from both native buffers.
-        // The block expires soon after the prompt disappears, so Rush remains
-        // available during the later animation.
         Volatile.Write(
             ref _specialConfirmPromptBlockUntil,
             Environment.TickCount64 + 500);
-
-        // Rush source bits are filtered directly at the native Rush TESTs.
-        // Avoid mutating global input buffers from a prompt-render callback.
     }
 
-    /// <summary>
-    /// Returns P4G's native processed-input pulse with ambiguous Rush sources
-    /// filtered by InputLibrary device snapshots:
-    ///
-    /// keyboard Tab / native Triangle -> retained
-    /// controller Options / native Start -> retained
-    /// controller Triangle -> removed
-    /// keyboard X / native Start -> removed
-    ///
-    /// This preserves P4G's own one-frame processed-input edge behavior rather
-    /// than rebuilding a held or managed Rush pulse.
-    /// </summary>
     public uint ReadSourceFilteredRushInput()
     {
         MarkBattleInputContext();
@@ -215,7 +187,6 @@ public unsafe sealed class BattleRuntime
         return input;
     }
 
-    // Main pointers captured by native hooks.
     public nint MenuObjectPtr;
     public nint BattleUiRootPtr;
     public nint BattleCommandMenuPtr;
@@ -239,7 +210,6 @@ public unsafe sealed class BattleRuntime
     public ushort PreviousActionId;
     public ushort LastActionId;
 
-    // Input/state fields corresponding to the confirmed AA symbols.
     public uint MergedInputCurrent;
     public uint MergedInputLast;
     public uint MergedInputPressed;
@@ -264,7 +234,18 @@ public unsafe sealed class BattleRuntime
     public uint AnalysisR1PassCount;
     public uint AnalysisCloseCount;
 
-    public bool AttackTargetActive;
+    public bool AttackTargetActive
+    {
+        get => _attackTargetActive;
+        set
+        {
+            if (_attackTargetActive == value)
+                return;
+
+            _attackTargetActive = value;
+            AttackTargetActiveChanged?.Invoke(value);
+        }
+    }
     public uint MergedDownMapCount;
     public uint MergedDownLastOriginalInput;
     public uint MergedDownLastMappedInput;
@@ -285,8 +266,6 @@ public unsafe sealed class BattleRuntime
     public byte PersonaPermissionContextSource;
     public uint PersonaOneMoreBlockCount;
 
-    // Persona policy diagnostics. Persona 4 decisions are read directly from
-    // P4G's native permission bit; no custom per-turn tracker is used.
     public uint PersonaPolicyAllowedCount;
     public uint PersonaPolicyBlockedCount;
     public byte PersonaPolicyLastOneMore;
@@ -305,9 +284,6 @@ public unsafe sealed class BattleRuntime
     public bool ForceAttackCancel;
     public bool AttackShortcutReady;
 
-    // Buttons carried across a menu transition are blocked individually until
-    // release. This prevents the old all-neutral gate from disabling every
-    // shortcut when one previous button remains held.
     public uint AttackShortcutBlockedMask;
     public uint AttackShortcutCarryRecoveryCount;
     public uint AttackForegroundRecoveryCount;
@@ -347,15 +323,8 @@ public unsafe sealed class BattleRuntime
                 $"pressed=0x{pressed:X4}, released=0x{released:X4}, " +
                 $"reportedEdge={input.RisingEdge}.");
         }
-
-        // InputLibrary supplies only source-specific held snapshots. The merged
-        // input hook maps them upstream; P4G's native Rush logic owns edge and
-        // toggle behavior exactly as in the confirmed AA prototype.
     }
 
-    /// <summary>
-    /// Replaces P4G.exe+505DF9: mov [P4G.exe+1E3FD660],r9d.
-    /// </summary>
     public void OnMergedInput(uint originalInput)
     {
         if (_specialPromptGlyphHeartbeatReader?.Invoke() == true)
@@ -363,8 +332,6 @@ public unsafe sealed class BattleRuntime
 
         if (!IsBattleInputContextActive())
         {
-            // Outside combat, preserve the game's input exactly. In particular,
-            // keyboard E/R1 must remain available for camera rotation.
             MergedInputCurrent = originalInput;
             MergedInputLast = originalInput;
             MergedInputPressed = 0;
@@ -391,10 +358,8 @@ public unsafe sealed class BattleRuntime
         if (pressed != 0)
             RouteForegroundInput(pressed);
 
-        // AA parity: generic menu input begins with the native merged mask.
         uint filtered = originalInput;
 
-        // Authorization belongs to physical Down, not the synthetic R1 bit.
         if ((originalInput & DownMask) == 0)
             NextRequestedFromDown = false;
 
@@ -431,9 +396,6 @@ public unsafe sealed class BattleRuntime
             SkillR1BlockCount++;
         }
 
-        // Rush source distinction is applied directly at the two native Rush
-        // TEST instructions. Do not rewrite Start/Triangle globally here:
-        // this merged-input writer also serves non-battle input paths.
         WriteUInt32(_addresses.MergedInputTarget, filtered);
     }
 
@@ -553,10 +515,6 @@ public unsafe sealed class BattleRuntime
         return input & ~R1Mask;
     }
 
-    /// <summary>
-    /// Replaces the base-Skill processed-input load and returns ECX for the
-    /// original BT/JB sequence.
-    /// </summary>
     public uint OnSkillBaseInput()
     {
         MarkBattleInputContext();
@@ -720,11 +678,6 @@ public unsafe sealed class BattleRuntime
         MarkBattleInputContext();
         DropStaleContextBoundWork();
 
-        // RBX at the Skill-state dispatcher is the Skill UI/state object, not
-        // the authoritative battle context. Its +0x38 field is reused by the
-        // game and must never be interpreted as an actor pointer. Keep the UI
-        // object only for diagnostics and use the dedicated actor/context hook
-        // snapshots for all battle ownership decisions.
         SkillStateObjectPtr = skillStateObject;
         SkillBattleContextPtr = ActiveBattleContextPtr;
 
@@ -735,9 +688,6 @@ public unsafe sealed class BattleRuntime
         }
         SkillInputActive = true;
 
-        // OnActorCapture already read and cached these fields while the game
-        // supplied a real actor pointer. Copy the snapshot without dereferencing
-        // any pointer derived from the Skill UI object.
         SkillActorPtr = ActiveActorPtr;
         if (SkillActorPtr != 0)
         {
@@ -811,15 +761,10 @@ public unsafe sealed class BattleRuntime
         {
             if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona4)
             {
-                // The custom Skill -> Persona route bypasses the vanilla menu
-                // path that normally consumes this permission. Reproduce the
-                // native once-per-turn result by clearing it after the confirmed
-                // equip, then leave restoration entirely to P4G.
                 SetPersonaPermission(context, false);
             }
             else
             {
-                // Persona 5 and Infinite retain the custom repeated-switch flow.
                 SetPersonaPermission(
                     context,
                     CanSwitchPersona(context, oneMore));
@@ -878,8 +823,6 @@ public unsafe sealed class BattleRuntime
 
         if (!CanSwitchPersona(context, oneMore))
         {
-            // Persona 4 leaves the native permission untouched. Persona 5
-            // explicitly clears it during the blocked 1 More state.
             if (context != 0 &&
                 CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5)
             {
@@ -914,8 +857,6 @@ public unsafe sealed class BattleRuntime
 
         PersonaPolicyAllowedCount++;
 
-        // Persona 5 and Infinite intentionally enter the custom repeated-switch
-        // flow. Persona 4 keeps the native bit exactly as P4G supplied it.
         if (context != 0 &&
             CurrentPersonaSwitchRules != PersonaSwitchRules.Persona4)
         {
@@ -1087,8 +1028,6 @@ public unsafe sealed class BattleRuntime
             return 2;
         }
 
-        // Also observe native confirmations which were not created by one of
-        // our queues, such as a native return to Attack after an overlay.
         if (IsMainMenu(menuObject) && nativeState == 2)
         {
             if (!TryReadMainMenuCommand(menuObject, out ushort nativeCommand))
@@ -1108,14 +1047,8 @@ public unsafe sealed class BattleRuntime
         uint nativeInput = ReadUInt32(_addresses.ProcessedInput);
         AttackLastPhysicalInput = nativeInput;
 
-        // Source-aware addition only. P4G merges keyboard Tab with controller
-        // Triangle and keyboard E with controller RB. Reconstruct the intended
-        // Skill source as the AA Triangle bit:
-        //   keyboard E/R1 OR controller Triangle -> Skill.
         uint input = BuildSourceAwareAttackInput(nativeInput);
 
-        // Match the frozen AA's local R1 fallback. Only Down-generated R1 is
-        // authorized to reach native party Next from Attack targeting.
         if (ReserveNativeNextEnabled && (input & R1Mask) != 0)
         {
             if (NextRequestedFromDown)
@@ -1130,13 +1063,8 @@ public unsafe sealed class BattleRuntime
             }
         }
 
-        // A confirmed Attack dispatch is more authoritative than late managed
-        // callbacks from the UI that was just closed. Recover only at this
-        // boundary; the Attack reader alone never claims foreground ownership.
         RecoverConfirmedAttackForegroundIfNeeded();
 
-        // Exact AA foreground ownership test. The Attack reader can continue
-        // running beneath Skill, Item, Analysis and Persona/status.
         AttackTargetActive =
             AnalysisInputState == 0 &&
             !SkillInputActive &&
@@ -1162,23 +1090,37 @@ public unsafe sealed class BattleRuntime
     {
         uint input = nativeInput;
 
-        // Remove ambiguous normalized bits and rebuild only the permitted
-        // source-aware behavior.
-        input &= ~(StartMask | TriangleMask | R1Mask);
-
         int keyboard = Volatile.Read(ref _keyboardInput);
         int controller = Volatile.Read(ref _controllerInput);
 
-        bool keyboardSkill =
+        bool keyboardPersona =
             (keyboard & (int)InputLibraryAction.R1) != 0;
-        bool controllerSkill =
+        bool controllerTriangle =
             (controller & (int)InputLibraryAction.Triangle) != 0;
 
-        if (keyboardSkill || controllerSkill)
-            input |= TriangleMask;
+        if (UseSwitchFaceButtonLayout)
+        {
+            input &= ~(StartMask | TriangleMask | SquareMask | R1Mask);
 
-        // The merged-input AA path maps held Down to R1. Preserve that one
-        // authorized synthetic R1 for the native Next code.
+            bool keyboardItem =
+                (keyboard & (int)InputLibraryAction.Square) != 0;
+            bool controllerSquare =
+                (controller & (int)InputLibraryAction.Square) != 0;
+
+            if (keyboardPersona || controllerSquare)
+                input |= TriangleMask;
+
+            if (keyboardItem || controllerTriangle)
+                input |= SquareMask;
+        }
+        else
+        {
+            input &= ~(StartMask | TriangleMask | R1Mask);
+
+            if (keyboardPersona || controllerTriangle)
+                input |= TriangleMask;
+        }
+
         if (NextRequestedFromDown && (nativeInput & R1Mask) != 0)
             input |= R1Mask;
 
@@ -1189,10 +1131,6 @@ public unsafe sealed class BattleRuntime
     {
         uint held = input & AttackShortcutReleaseMask;
 
-        // Release only the individual buttons which are no longer held. A
-        // carried Circle no longer prevents a fresh Square/Triangle/Up/Select
-        // from working, and the carried Circle itself is hidden locally until
-        // release so it cannot fall through to native Attack cancellation.
         AttackShortcutBlockedMask &= held;
         uint blocked = AttackShortcutBlockedMask;
         input &= ~blocked;
@@ -1224,7 +1162,6 @@ public unsafe sealed class BattleRuntime
         {
             command = CommandSkill;
 
-            // Hide keyboard E/R1 from the first base-Skill frame until release.
             int keyboard = Volatile.Read(ref _keyboardInput);
             if ((keyboard & (int)InputLibraryAction.R1) != 0)
                 PersonaEntryShoulderBlock = true;
@@ -1250,7 +1187,6 @@ public unsafe sealed class BattleRuntime
             command = CommandEscape;
             SelectEscapeQueueCount++;
 
-            // The AA clears only Select globally before returning.
             ClearProcessedInputBit(SelectMask);
             input &= ~SelectMask;
         }
@@ -1261,13 +1197,9 @@ public unsafe sealed class BattleRuntime
         ArmPendingMainCommand(command);
         LeaveConfirmedAttackForeground();
 
-        // Block every shortcut physically held at the transition boundary.
-        // Each bit clears independently when that button is released.
         BlockAttackShortcutsUntilRelease(held);
         AttackShortcutReady = false;
 
-        // Exact AA behavior: inject local Circle to leave Attack targeting.
-        // Do not rewrite the global processed or merged input buffers.
         input |= CircleMask;
 
         if (_debugLogging)
@@ -1337,9 +1269,6 @@ public unsafe sealed class BattleRuntime
         if (stale == 0)
             return;
 
-        // An authoritative Attack dispatch means no previous foreground UI may
-        // continue owning input. These are managed latches only; native menu
-        // state has already selected Attack.
         SkillInputActive = false;
         SkillSubmenuDepth = 0;
         ItemInputActive = false;
@@ -1797,8 +1726,6 @@ public unsafe sealed class BattleRuntime
             return;
         }
 
-        // Probe the field that this hook is expected to read before accepting
-        // the pointer as a persistent battle-UI root.
         if (!TryReadDynamic(menuObject, 0x04, out ushort _, "main command selection probe"))
         {
             InvalidateBattleUiSnapshot("main-menu capture rejected");
@@ -1875,10 +1802,6 @@ public unsafe sealed class BattleRuntime
         if (!IsCurrentPersonaMenu(menu))
             return;
 
-        // Preflight every destination before changing any field. This prevents
-        // a stale derived pointer from producing a partial reset. The exact UI
-        // signature is intentionally not required here because reset also runs
-        // while the Persona screen is closing.
         if (!TryReadDynamic(menu, 0x02, out byte _, "Persona reset state probe") ||
             !TryReadDynamic(menu, 0x04, out ushort _, "Persona reset index probe") ||
             !TryReadDynamic(menu, 0x86, out ushort _, "Persona reset mirror probe"))
@@ -1952,8 +1875,6 @@ public unsafe sealed class BattleRuntime
         ClearInputBit(_addresses.ProcessedInput, bit);
     }
 
-    // These addresses are fixed module globals resolved and signature-checked
-    // at startup; high-frequency input callbacks keep the direct path.
     private static uint ReadUInt32(nint address)
         => *(uint*)address;
 

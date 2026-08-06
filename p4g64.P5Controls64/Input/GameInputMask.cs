@@ -1,8 +1,5 @@
 namespace p4g64.P5Controls64.Input;
 
-/// <summary>
-/// Masks read from P4G.exe+1E3FD8E4 in the confirmed x64 build.
-/// </summary>
 [Flags]
 public enum GameInputMask : uint
 {

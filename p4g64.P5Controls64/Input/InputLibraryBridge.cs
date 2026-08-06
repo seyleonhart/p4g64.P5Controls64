@@ -140,11 +140,6 @@ public sealed class InputLibraryBridge : IDisposable
 
     private static MethodInfo FindGetControllerMethod()
     {
-        // GetController<T>() is declared on the inherited IModLoaderV1
-        // interface rather than directly on IModLoader. Interface reflection
-        // does not reliably include inherited members when GetMethods() is
-        // called only on the most-derived interface, so search the complete
-        // interface hierarchy explicitly.
         IEnumerable<Type> loaderInterfaces =
             new[] { typeof(IModLoader) }
                 .Concat(typeof(IModLoader).GetInterfaces());
@@ -199,7 +194,6 @@ public sealed class InputLibraryBridge : IDisposable
         }
     }
 
-    // InputLibrary64 uses true for keyboard and false for controller.
     private void ReceiveInput(
         int input,
         bool risingEdge,
