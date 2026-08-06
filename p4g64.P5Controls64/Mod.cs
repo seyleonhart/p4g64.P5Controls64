@@ -60,6 +60,8 @@ public class Mod : ModBase
                 _prefix,
                 _configuration.DebugLogging,
                 _configuration.PersonaSwitchRules);
+            runtime.SetSwitchFaceButtonLayout(
+                _configuration.PanelControllerStyle == PanelControllerStyle.Switch);
 
             _battleHooks = new BattleHooksFeature(
                 _hooks,
@@ -91,6 +93,7 @@ public class Mod : ModBase
             _inputLibrary = new InputLibraryBridge(_modLoader, _logger, _prefix);
             _inputLibrary.InputReceived += OnInputReceived;
             _inputLibrary.Start();
+            _logger.WriteLine($"{_prefix} Milestones 1-6 initialized from confirmed AA v22.5.28a.");
             _logger.WriteLine($"{_prefix} Persona policy: {_configuration.PersonaSwitchRules}.");
         }
         catch (Exception ex)
@@ -111,6 +114,8 @@ public class Mod : ModBase
             configuration.SpecialConfirmStyle);
         _panelSpr?.ApplyConfiguration(
             configuration.PanelControllerStyle);
+        _battleHooks?.Runtime.SetSwitchFaceButtonLayout(
+            configuration.PanelControllerStyle == PanelControllerStyle.Switch);
         _battleHooks?.Runtime.SetDebugLogging(configuration.DebugLogging);
         _battleHooks?.Runtime.SetPersonaSwitchRules(configuration.PersonaSwitchRules);
         _logger.WriteLine(

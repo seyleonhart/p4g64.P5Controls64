@@ -57,8 +57,12 @@ public sealed class PanelSprFeature : IDisposable
 
     private readonly nint _nativeState;
     private readonly nint _attackKeyboardFilename;
-    private readonly nint _attackPlayStationFilename;
     private readonly nint _attackXboxFilename;
+    private readonly nint _attackXbox360Filename;
+    private readonly nint _attackPs4Filename;
+    private readonly nint _attackPs5Filename;
+    private readonly nint _attackSwitchFilename;
+    private readonly nint _attackSteamFilename;
     private readonly nint _controllerFilenamePointer;
 
     private bool _active;
@@ -96,14 +100,22 @@ public sealed class PanelSprFeature : IDisposable
 
         _attackKeyboardFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_keyboard.spr");
-        _attackPlayStationFilename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_ps4.spr");
         _attackXboxFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_xbox.spr");
+        _attackXbox360Filename = Marshal.StringToHGlobalAnsi(
+            "p4p_com01x2_attack_xbox360.spr");
+        _attackPs4Filename = Marshal.StringToHGlobalAnsi(
+            "p4p_com01x2_attack_ps4.spr");
+        _attackPs5Filename = Marshal.StringToHGlobalAnsi(
+            "p4p_com01x2_attack_ps5.spr");
+        _attackSwitchFilename = Marshal.StringToHGlobalAnsi(
+            "p4p_com01x2_attack_switch.spr");
+        _attackSteamFilename = Marshal.StringToHGlobalAnsi(
+            "p4p_com01x2_attack_steam.spr");
         _controllerFilenamePointer = Marshal.AllocHGlobal(IntPtr.Size);
         Marshal.WriteIntPtr(
             _controllerFilenamePointer,
-            _attackPlayStationFilename);
+            _attackPs4Filename);
 
         _unusedSlotHook = hooks.CreateAsmHook(
             BuildUnusedSlotHook(moduleBase + NativeLoadPathRva),
@@ -153,7 +165,7 @@ public sealed class PanelSprFeature : IDisposable
             _logger.WriteLine(
                 $"{_prefix} Battle panel SPR switching activated: controller={controllerStyle}.");
             _logger.WriteLine(
-                $"{_prefix} Battle panel SPR mode: Attack switches automatically by input device.");
+                $"{_prefix} Battle panel SPR mode: base for Skill and other menus; Attack switches automatically by input device.");
         }
     }
 
@@ -177,9 +189,17 @@ public sealed class PanelSprFeature : IDisposable
 
     private void ApplyControllerStyle(PanelControllerStyle controllerStyle)
     {
-        nint filename = controllerStyle == PanelControllerStyle.Xbox
-            ? _attackXboxFilename
-            : _attackPlayStationFilename;
+        nint filename = controllerStyle switch
+        {
+            PanelControllerStyle.Xbox => _attackXboxFilename,
+            PanelControllerStyle.Xbox360 => _attackXbox360Filename,
+            PanelControllerStyle.PS4 => _attackPs4Filename,
+            PanelControllerStyle.PS5 => _attackPs5Filename,
+            PanelControllerStyle.Switch => _attackSwitchFilename,
+            PanelControllerStyle.Steam => _attackSteamFilename,
+            _ => _attackPs4Filename,
+        };
+
         Marshal.WriteIntPtr(_controllerFilenamePointer, filename);
     }
 
@@ -467,8 +487,12 @@ public sealed class PanelSprFeature : IDisposable
             Suspend();
 
             Marshal.FreeHGlobal(_controllerFilenamePointer);
+            Marshal.FreeHGlobal(_attackSteamFilename);
+            Marshal.FreeHGlobal(_attackSwitchFilename);
+            Marshal.FreeHGlobal(_attackPs5Filename);
+            Marshal.FreeHGlobal(_attackPs4Filename);
+            Marshal.FreeHGlobal(_attackXbox360Filename);
             Marshal.FreeHGlobal(_attackXboxFilename);
-            Marshal.FreeHGlobal(_attackPlayStationFilename);
             Marshal.FreeHGlobal(_attackKeyboardFilename);
             Marshal.FreeHGlobal(_nativeState);
 

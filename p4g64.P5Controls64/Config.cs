@@ -23,7 +23,7 @@ public class Config : Configurable<Config>
     public PersonaSwitchRules PersonaSwitchRules { get; set; } = PersonaSwitchRules.Persona5;
     [Category("Battle Panel")]
     [DisplayName("Controller Glyphs")]
-    [Description("Select the controller glyphs used by the Attack panel.")]
+    [Description("Select the controller glyphs used by the Attack and Skill panels. " + "Skill uses the base panel. " + "Switch swaps controller Square and Triangle commands; keyboard controls stay unchanged.")]
     [DefaultValue(PanelControllerStyle.PS4)]
     public PanelControllerStyle PanelControllerStyle { get; set; } =
         PanelControllerStyle.PS4;
@@ -56,11 +56,25 @@ public enum PersonaSwitchRules
 
 public enum PanelControllerStyle
 {
-    [Display(Name = "PS4")]
-    PS4,
-
+    // Explicit values preserve the previous numeric config mapping:
+    // PlayStation/PS4 = 0 and Xbox = 1.
     [Display(Name = "Xbox")]
-    Xbox,
+    Xbox = 1,
+
+    [Display(Name = "Xbox 360")]
+    Xbox360 = 2,
+
+    [Display(Name = "PS4")]
+    PS4 = 0,
+
+    [Display(Name = "PS5")]
+    PS5 = 3,
+
+    [Display(Name = "Switch")]
+    Switch = 4,
+
+    [Display(Name = "Steam")]
+    Steam = 5,
 }
 
 public class ConfiguratorMixin : ConfiguratorMixinBase
