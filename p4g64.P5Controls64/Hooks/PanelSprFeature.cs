@@ -10,14 +10,6 @@ using p4g64.P5Controls64.Memory;
 
 namespace p4g64.P5Controls64.Hooks;
 
-/// <summary>
-/// Complete battle-panel SPR switching for Attack only.
-///
-/// The base p4p_com01x2.spr is used everywhere outside Attack targeting,
-/// including Skill. Two normally unused native resource-table slots load the
-/// keyboard and configured controller Attack SPRs through P4G's ordinary
-/// resource-loading path.
-/// </summary>
 public sealed class PanelSprFeature : IDisposable
 {
     private const int PanelResourceIndex = 9;
@@ -57,12 +49,8 @@ public sealed class PanelSprFeature : IDisposable
 
     private readonly nint _nativeState;
     private readonly nint _attackKeyboardFilename;
+    private readonly nint _attackPlayStationFilename;
     private readonly nint _attackXboxFilename;
-    private readonly nint _attackXbox360Filename;
-    private readonly nint _attackPs4Filename;
-    private readonly nint _attackPs5Filename;
-    private readonly nint _attackSwitchFilename;
-    private readonly nint _attackSteamFilename;
     private readonly nint _controllerFilenamePointer;
 
     private bool _active;
@@ -100,22 +88,14 @@ public sealed class PanelSprFeature : IDisposable
 
         _attackKeyboardFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_keyboard.spr");
+        _attackPlayStationFilename = Marshal.StringToHGlobalAnsi(
+            "p4p_com01x2_attack_ps4.spr");
         _attackXboxFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_xbox.spr");
-        _attackXbox360Filename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_xbox360.spr");
-        _attackPs4Filename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_ps4.spr");
-        _attackPs5Filename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_ps5.spr");
-        _attackSwitchFilename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_switch.spr");
-        _attackSteamFilename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_steam.spr");
         _controllerFilenamePointer = Marshal.AllocHGlobal(IntPtr.Size);
         Marshal.WriteIntPtr(
             _controllerFilenamePointer,
-            _attackPs4Filename);
+            _attackPlayStationFilename);
 
         _unusedSlotHook = hooks.CreateAsmHook(
             BuildUnusedSlotHook(moduleBase + NativeLoadPathRva),
@@ -165,7 +145,7 @@ public sealed class PanelSprFeature : IDisposable
             _logger.WriteLine(
                 $"{_prefix} Battle panel SPR switching activated: controller={controllerStyle}.");
             _logger.WriteLine(
-                $"{_prefix} Battle panel SPR mode: base for Skill and other menus; Attack switches automatically by input device.");
+                $"{_prefix} Battle panel SPR mode: Attack switches automatically by input device.");
         }
     }
 
@@ -189,17 +169,9 @@ public sealed class PanelSprFeature : IDisposable
 
     private void ApplyControllerStyle(PanelControllerStyle controllerStyle)
     {
-        nint filename = controllerStyle switch
-        {
-            PanelControllerStyle.Xbox => _attackXboxFilename,
-            PanelControllerStyle.Xbox360 => _attackXbox360Filename,
-            PanelControllerStyle.PS4 => _attackPs4Filename,
-            PanelControllerStyle.PS5 => _attackPs5Filename,
-            PanelControllerStyle.Switch => _attackSwitchFilename,
-            PanelControllerStyle.Steam => _attackSteamFilename,
-            _ => _attackPs4Filename,
-        };
-
+        nint filename = controllerStyle == PanelControllerStyle.Xbox
+            ? _attackXboxFilename
+            : _attackPlayStationFilename;
         Marshal.WriteIntPtr(_controllerFilenamePointer, filename);
     }
 
@@ -319,8 +291,6 @@ public sealed class PanelSprFeature : IDisposable
             "cmp qword [r11], 0",
             "je panelSprStoreSlotSelected",
 
-            // Both entries belong to older tables. Replace them round-robin so
-            // later battles can always publish their new heap table.
             $"cmp byte [r10+{NativeReplacementIndexOffset:X}h], 0",
             "je panelSprStoreReplaceFirst",
 
@@ -357,10 +327,8 @@ public sealed class PanelSprFeature : IDisposable
         [
             "use64",
 
-            // First overwritten instruction.
             "mov rdx, [rsi+rbx*8+30h]",
 
-            // Preserve state that the overwritten MOV/LEA did not alter.
             "pushfq",
             "push rax",
 
@@ -405,7 +373,6 @@ public sealed class PanelSprFeature : IDisposable
             "pop rax",
             "popfq",
 
-            // Second overwritten instruction.
             "lea rcx, [rsi+90h]",
         ];
     }
@@ -487,12 +454,8 @@ public sealed class PanelSprFeature : IDisposable
             Suspend();
 
             Marshal.FreeHGlobal(_controllerFilenamePointer);
-            Marshal.FreeHGlobal(_attackSteamFilename);
-            Marshal.FreeHGlobal(_attackSwitchFilename);
-            Marshal.FreeHGlobal(_attackPs5Filename);
-            Marshal.FreeHGlobal(_attackPs4Filename);
-            Marshal.FreeHGlobal(_attackXbox360Filename);
             Marshal.FreeHGlobal(_attackXboxFilename);
+            Marshal.FreeHGlobal(_attackPlayStationFilename);
             Marshal.FreeHGlobal(_attackKeyboardFilename);
             Marshal.FreeHGlobal(_nativeState);
 
