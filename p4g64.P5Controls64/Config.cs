@@ -23,10 +23,10 @@ public class Config : Configurable<Config>
     public PersonaSwitchRules PersonaSwitchRules { get; set; } = PersonaSwitchRules.Persona5;
     [Category("Battle Panel")]
     [DisplayName("Controller Glyphs")]
-    [Description("Select the controller glyphs used by the Attack and Skill panels.")]
-    [DefaultValue(PanelControllerStyle.PlayStation)]
+    [Description("Select the controller glyphs used by the Attack panel.")]
+    [DefaultValue(PanelControllerStyle.PS4)]
     public PanelControllerStyle PanelControllerStyle { get; set; } =
-        PanelControllerStyle.PlayStation;
+        PanelControllerStyle.PS4;
     [Category("Diagnostics")]
     [DisplayName("Debug Logging")]
     [Description("Log Input Library events, device-specific command mapping, and Persona-policy decisions.")]
@@ -56,8 +56,8 @@ public enum PersonaSwitchRules
 
 public enum PanelControllerStyle
 {
-    [Display(Name = "PlayStation")]
-    PlayStation,
+    [Display(Name = "PS4")]
+    PS4,
 
     [Display(Name = "Xbox")]
     Xbox,

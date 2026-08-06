@@ -11,43 +11,55 @@ using p4g64.P5Controls64.Memory;
 namespace p4g64.P5Controls64.Hooks;
 
 /// <summary>
-/// Diagnostic for delayed native loading after battle-panel initialization.
+/// Complete battle-panel SPR switching for Attack only.
+///
+/// The base p4p_com01x2.spr is used everywhere outside Attack targeting,
+/// including Skill. Two normally unused native resource-table slots load the
+/// keyboard and configured controller Attack SPRs through P4G's ordinary
+/// resource-loading path.
 /// </summary>
 public sealed class PanelSprFeature : IDisposable
 {
     private const int PanelResourceIndex = 9;
     private const int PanelResourceOffset = 0x78;
 
-    private const int InitStoreRva = 0x0DD63D;
+    private const int AttackKeyboardResourceIndex = 1;
+    private const int AttackControllerResourceIndex = 4;
+    private const int AttackKeyboardResourceOffset = 0x38;
+    private const int AttackControllerResourceOffset = 0x50;
+
+    private const int UnusedSlotStoreRva = 0x0DD608;
+    private const int PanelStoreRva = 0x0DD63D;
     private const int RuntimeReadRva = 0x0DBCEC;
-    private const int FindArchiveEntryRva = 0x50CED0;
-    private const int CreateResourceRva = 0x533BA0;
+    private const int NativeLoadPathRva = 0x0DD630;
 
     private const int NativeSlotCount = 2;
-    private const int NativeSlotSize = 0x40;
+    private const int NativeSlotSize = 0x28;
     private const int NativeTableOffset = 0x00;
-    private const int NativeOriginalOffset = 0x08;
-    private const int NativeNormalOffset = 0x10;
-    private const int NativeAttackKeyboardOffset = 0x18;
-    private const int NativeAttackControllerOffset = 0x20;
-    private const int NativeArchiveContextOffset = 0x28;
-    private const int NativeAttackModeOffset = 0x30;
-    private const int NativeInputDeviceOffset = 0x31;
-    private const int NativeControllerLoadStateOffset = 0x32;
-    private const int NativeStateSize = NativeSlotCount * NativeSlotSize;
+    private const int NativeBaseOffset = 0x08;
+    private const int NativeAttackKeyboardOffset = 0x10;
+    private const int NativeAttackControllerOffset = 0x18;
+    private const int NativeAttackModeOffset = 0x20;
+    private const int NativeInputDeviceOffset = 0x21;
+    private const int NativeReplacementIndexOffset =
+        NativeSlotCount * NativeSlotSize;
+    private const int NativeStateSize =
+        NativeReplacementIndexOffset + 0x08;
 
     private readonly object _sync = new();
     private readonly ILogger _logger;
     private readonly string _prefix;
     private readonly BattleRuntime _runtime;
-    private readonly IAsmHook _initHook;
+
+    private readonly IAsmHook _unusedSlotHook;
+    private readonly IAsmHook _panelStoreHook;
     private readonly IAsmHook _runtimeHook;
+
     private readonly nint _nativeState;
-    private readonly nint _controllerFilenameState;
-    private readonly nint _normalFilename;
     private readonly nint _attackKeyboardFilename;
     private readonly nint _attackPlayStationFilename;
     private readonly nint _attackXboxFilename;
+    private readonly nint _controllerFilenamePointer;
 
     private bool _active;
     private bool _disposed;
@@ -63,42 +75,48 @@ public sealed class PanelSprFeature : IDisposable
         _prefix = prefix;
         _runtime = runtime;
 
-        nint initStore = ResolveHookAddress(
+        nint unusedSlotStore = ResolveHookAddress(
             moduleBase,
-            InitStoreRva,
-            "Battle panel SPR resource store",
+            UnusedSlotStoreRva,
+            "Battle panel unused resource store",
+            [0x4D, 0x89, 0x64, 0xFF, 0x30]);
+        nint panelStore = ResolveHookAddress(
+            moduleBase,
+            PanelStoreRva,
+            "Battle panel base resource store",
             [0x49, 0x89, 0x44, 0xFF, 0x30]);
         nint runtimeRead = ResolveHookAddress(
             moduleBase,
             RuntimeReadRva,
-            "Battle panel SPR runtime read",
+            "Battle panel runtime read",
             [0x48, 0x8B, 0x54, 0xDE, 0x30]);
 
         _nativeState = Marshal.AllocHGlobal(NativeStateSize);
         Marshal.Copy(new byte[NativeStateSize], 0, _nativeState, NativeStateSize);
-        _controllerFilenameState = Marshal.AllocHGlobal(IntPtr.Size);
-        Marshal.WriteIntPtr(_controllerFilenameState, 0, 0);
 
-        _normalFilename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_normal.spr");
         _attackKeyboardFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_keyboard.spr");
         _attackPlayStationFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_ps4.spr");
         _attackXboxFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_xbox.spr");
+        _controllerFilenamePointer = Marshal.AllocHGlobal(IntPtr.Size);
+        Marshal.WriteIntPtr(
+            _controllerFilenamePointer,
+            _attackPlayStationFilename);
 
-        _initHook = hooks.CreateAsmHook(
-            BuildInitHook(
-                moduleBase + FindArchiveEntryRva,
-                moduleBase + CreateResourceRva),
-            (long)initStore,
+        _unusedSlotHook = hooks.CreateAsmHook(
+            BuildUnusedSlotHook(moduleBase + NativeLoadPathRva),
+            (long)unusedSlotStore,
+            AsmHookBehaviour.ExecuteFirst);
+
+        _panelStoreHook = hooks.CreateAsmHook(
+            BuildPanelStoreHook(),
+            (long)panelStore,
             AsmHookBehaviour.ExecuteFirst);
 
         _runtimeHook = hooks.CreateAsmHook(
-            BuildRuntimeHook(
-                moduleBase + FindArchiveEntryRva,
-                moduleBase + CreateResourceRva),
+            BuildRuntimeHook(),
             (long)runtimeRead,
             AsmHookBehaviour.DoNotExecuteOriginal);
 
@@ -115,20 +133,38 @@ public sealed class PanelSprFeature : IDisposable
             if (_active)
                 return;
 
-            WriteControllerFilename(controllerStyle);
-            _initHook.Activate();
-            _runtimeHook.Activate();
-            _active = true;
+            ApplyControllerStyle(controllerStyle);
+
+            try
+            {
+                _unusedSlotHook.Activate();
+                _panelStoreHook.Activate();
+                _runtimeHook.Activate();
+                _active = true;
+            }
+            catch
+            {
+                _runtimeHook.Disable();
+                _panelStoreHook.Disable();
+                _unusedSlotHook.Disable();
+                throw;
+            }
 
             _logger.WriteLine(
                 $"{_prefix} Battle panel SPR switching activated: controller={controllerStyle}.");
             _logger.WriteLine(
-                $"{_prefix} Battle panel SPR diagnostic: controller SPR loads lazily after Attack opens.");
+                $"{_prefix} Battle panel SPR mode: Attack switches automatically by input device.");
         }
     }
 
     public void ApplyConfiguration(PanelControllerStyle controllerStyle)
-        => WriteControllerFilename(controllerStyle);
+    {
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            ApplyControllerStyle(controllerStyle);
+        }
+    }
 
     public void OnInputEvent(InputEvent input)
     {
@@ -137,17 +173,14 @@ public sealed class PanelSprFeature : IDisposable
     }
 
     private void OnAttackTargetActiveChanged(bool active)
-    {
-        WriteAttackMode(active);
-        LogLoadState(active);
-    }
+        => WriteAttackMode(active);
 
-    private void WriteControllerFilename(PanelControllerStyle controllerStyle)
+    private void ApplyControllerStyle(PanelControllerStyle controllerStyle)
     {
         nint filename = controllerStyle == PanelControllerStyle.Xbox
             ? _attackXboxFilename
             : _attackPlayStationFilename;
-        Marshal.WriteIntPtr(_controllerFilenameState, filename);
+        Marshal.WriteIntPtr(_controllerFilenamePointer, filename);
     }
 
     private void WriteAttackMode(bool active)
@@ -156,7 +189,9 @@ public sealed class PanelSprFeature : IDisposable
             active ? (byte)1 : (byte)0);
 
     private void WriteInputDevice(InputDevice device)
-        => WriteByteForAllSlots(NativeInputDeviceOffset, (byte)device);
+        => WriteByteForAllSlots(
+            NativeInputDeviceOffset,
+            (byte)device);
 
     private void WriteByteForAllSlots(int fieldOffset, byte value)
     {
@@ -169,42 +204,6 @@ public sealed class PanelSprFeature : IDisposable
         }
     }
 
-    private void LogLoadState(bool attackActive)
-    {
-        for (int slot = 0; slot < NativeSlotCount; slot++)
-        {
-            int offset = slot * NativeSlotSize;
-            nint table = Marshal.ReadIntPtr(
-                _nativeState,
-                offset + NativeTableOffset);
-            if (table == 0)
-                continue;
-
-            nint original = Marshal.ReadIntPtr(
-                _nativeState,
-                offset + NativeOriginalOffset);
-            nint normal = Marshal.ReadIntPtr(
-                _nativeState,
-                offset + NativeNormalOffset);
-            nint attackKeyboard = Marshal.ReadIntPtr(
-                _nativeState,
-                offset + NativeAttackKeyboardOffset);
-            nint attackController = Marshal.ReadIntPtr(
-                _nativeState,
-                offset + NativeAttackControllerOffset);
-            byte loadState = Marshal.ReadByte(
-                _nativeState,
-                offset + NativeControllerLoadStateOffset);
-
-            _logger.WriteLine(
-                $"{_prefix} Battle panel SPR lazy state " +
-                $"(AttackTargetActive={attackActive}): table=0x{table:X}, " +
-                $"original=0x{original:X}, normal=0x{normal:X}, " +
-                $"attackKeyboard=0x{attackKeyboard:X}, " +
-                $"attackController=0x{attackController:X}, loadState={loadState}.");
-        }
-    }
-
     public void Suspend()
     {
         lock (_sync)
@@ -213,8 +212,9 @@ public sealed class PanelSprFeature : IDisposable
                 return;
 
             _runtimeHook.Disable();
-            _initHook.Disable();
-            RestoreOriginalSlots();
+            RestoreBaseSlots();
+            _panelStoreHook.Disable();
+            _unusedSlotHook.Disable();
             _active = false;
         }
     }
@@ -228,276 +228,155 @@ public sealed class PanelSprFeature : IDisposable
                 return;
 
             WriteAttackMode(_runtime.AttackTargetActive);
-            _initHook.Enable();
+            _unusedSlotHook.Enable();
+            _panelStoreHook.Enable();
             _runtimeHook.Enable();
             _active = true;
         }
     }
 
-    private string[] BuildInitHook(
-        nint findArchiveEntry,
-        nint createResource)
+    private string[] BuildUnusedSlotHook(nint nativeLoadPath)
+    {
+        return
+        [
+            "use64",
+            "pushfq",
+
+            $"cmp edi, {AttackKeyboardResourceIndex}",
+            "je panelSprLoadAttackKeyboard",
+
+            $"cmp edi, {AttackControllerResourceIndex}",
+            "je panelSprLoadAttackController",
+
+            "popfq",
+            "jmp panelSprUnusedSlotDone",
+
+            "panelSprLoadAttackKeyboard:",
+            "popfq",
+            "mov rcx, [rbx]",
+            $"mov rdx, {(ulong)_attackKeyboardFilename:X}h",
+            "xor r8d, r8d",
+            "mov rcx, [rcx+98h]",
+            $"mov rax, {(ulong)nativeLoadPath:X}h",
+            "jmp rax",
+
+            "panelSprLoadAttackController:",
+            "popfq",
+            "mov rcx, [rbx]",
+            $"mov rax, {(ulong)_controllerFilenamePointer:X}h",
+            "mov rdx, [rax]",
+            "xor r8d, r8d",
+            "mov rcx, [rcx+98h]",
+            $"mov rax, {(ulong)nativeLoadPath:X}h",
+            "jmp rax",
+
+            "panelSprUnusedSlotDone:",
+        ];
+    }
+
+    private string[] BuildPanelStoreHook()
     {
         return
         [
             "use64",
             "pushfq",
             $"cmp edi, {PanelResourceIndex}",
-            "jne panelSprInitSkip",
+            "jne panelSprStoreDone",
 
-            // Complete the original store before the two known-safe loads.
-            "mov [r15+rdi*8+30h], rax",
-
-            "push rax",
-            "push rcx",
-            "push rdx",
-            "push rbx",
-            "push rbp",
-            "push rsi",
-            "push rdi",
-            "push r8",
-            "push r9",
             "push r10",
             "push r11",
-            "push r12",
-            "push r13",
-            "push r14",
-            "push r15",
-            "sub rsp, 80h",
-            "movdqu [rsp+20h], xmm0",
-            "movdqu [rsp+30h], xmm1",
-            "movdqu [rsp+40h], xmm2",
-            "movdqu [rsp+50h], xmm3",
-            "movdqu [rsp+60h], xmm4",
-            "movdqu [rsp+70h], xmm5",
 
-            $"mov r12, {(ulong)_nativeState:X}h",
-            "cmp qword [r12], r15",
-            "je panelSprInitSlotSelected",
-            "cmp qword [r12], 0",
-            "je panelSprInitClaimSlot",
-            $"add r12, {NativeSlotSize:X}h",
-            "cmp qword [r12], r15",
-            "je panelSprInitSlotSelected",
-            "cmp qword [r12], 0",
-            "je panelSprInitClaimSlot",
-            $"mov r12, {(ulong)_nativeState:X}h",
+            $"mov r10, {(ulong)_nativeState:X}h",
+            "mov r11, r10",
+            "cmp qword [r11], r15",
+            "je panelSprStoreSlotSelected",
+            "cmp qword [r11], 0",
+            "je panelSprStoreSlotSelected",
 
-            "panelSprInitClaimSlot:",
-            "mov [r12], r15",
+            $"lea r11, [r10+{NativeSlotSize:X}h]",
+            "cmp qword [r11], r15",
+            "je panelSprStoreSlotSelected",
+            "cmp qword [r11], 0",
+            "je panelSprStoreSlotSelected",
 
-            "panelSprInitSlotSelected:",
-            "mov [r12+08h], rax",
-            "mov qword [r12+10h], 0",
-            "mov qword [r12+18h], 0",
-            "mov qword [r12+20h], 0",
-            "mov byte [r12+32h], 0",
+            // Both entries belong to older tables. Replace them round-robin so
+            // later battles can always publish their new heap table.
+            $"cmp byte [r10+{NativeReplacementIndexOffset:X}h], 0",
+            "je panelSprStoreReplaceFirst",
 
-            // Preserve the archive lookup context for the delayed load.
-            "mov rcx, [rbx]",
-            "mov rcx, [rcx+98h]",
-            "mov [r12+28h], rcx",
+            $"lea r11, [r10+{NativeSlotSize:X}h]",
+            $"mov byte [r10+{NativeReplacementIndexOffset:X}h], 0",
+            "jmp panelSprStoreSlotSelected",
 
-            // Load Normal.
-            $"mov rdx, {(ulong)_normalFilename:X}h",
-            "xor r8d, r8d",
-            $"mov rax, {(ulong)findArchiveEntry:X}h",
-            "call rax",
-            "test rax, rax",
-            "jz panelSprInitLoadAttackKeyboard",
-            "mov rcx, rax",
-            $"mov rax, {(ulong)createResource:X}h",
-            "call rax",
-            "test rax, rax",
-            "jz panelSprInitLoadAttackKeyboard",
-            "mov [r12+10h], rax",
+            "panelSprStoreReplaceFirst:",
+            "mov r11, r10",
+            $"mov byte [r10+{NativeReplacementIndexOffset:X}h], 1",
 
-            // Load Attack Keyboard.
-            "panelSprInitLoadAttackKeyboard:",
-            "mov rcx, [r12+28h]",
-            $"mov rdx, {(ulong)_attackKeyboardFilename:X}h",
-            "xor r8d, r8d",
-            $"mov rax, {(ulong)findArchiveEntry:X}h",
-            "call rax",
-            "test rax, rax",
-            "jz panelSprInitRestore",
-            "mov rcx, rax",
-            $"mov rax, {(ulong)createResource:X}h",
-            "call rax",
-            "test rax, rax",
-            "jz panelSprInitRestore",
-            "mov [r12+18h], rax",
+            "panelSprStoreSlotSelected:",
+            "mov [r11], r15",
+            "mov [r11+08h], rax",
 
-            "panelSprInitRestore:",
-            "movdqu xmm0, [rsp+20h]",
-            "movdqu xmm1, [rsp+30h]",
-            "movdqu xmm2, [rsp+40h]",
-            "movdqu xmm3, [rsp+50h]",
-            "movdqu xmm4, [rsp+60h]",
-            "movdqu xmm5, [rsp+70h]",
-            "add rsp, 80h",
-            "pop r15",
-            "pop r14",
-            "pop r13",
-            "pop r12",
+            $"mov r10, [r15+{AttackKeyboardResourceOffset:X}h]",
+            "mov [r11+10h], r10",
+
+            $"mov r10, [r15+{AttackControllerResourceOffset:X}h]",
+            "mov [r11+18h], r10",
+
+            "panelSprStoreRestore:",
             "pop r11",
             "pop r10",
-            "pop r9",
-            "pop r8",
-            "pop rdi",
-            "pop rsi",
-            "pop rbp",
-            "pop rbx",
-            "pop rdx",
-            "pop rcx",
-            "pop rax",
 
-            "panelSprInitSkip:",
+            "panelSprStoreDone:",
             "popfq",
         ];
     }
 
-    private string[] BuildRuntimeHook(
-        nint findArchiveEntry,
-        nint createResource)
+    private string[] BuildRuntimeHook()
     {
         return
         [
             "use64",
+
+            // First overwritten instruction.
             "mov rdx, [rsi+rbx*8+30h]",
 
-            // The delayed controller load is attempted once, only after the
-            // Attack screen is active and the panel is already rendering.
+            // Preserve state that the overwritten MOV/LEA did not alter.
             "pushfq",
             "push rax",
-            "push rcx",
-            "push rdx",
-            "push rbx",
-            "push rbp",
-            "push rsi",
-            "push rdi",
-            "push r8",
-            "push r9",
-            "push r10",
-            "push r11",
-            "push r12",
-            "push r13",
-            "push r14",
-            "push r15",
-            "sub rsp, 80h",
-            "movdqu [rsp+20h], xmm0",
-            "movdqu [rsp+30h], xmm1",
-            "movdqu [rsp+40h], xmm2",
-            "movdqu [rsp+50h], xmm3",
-            "movdqu [rsp+60h], xmm4",
-            "movdqu [rsp+70h], xmm5",
 
-            $"cmp ebx, {PanelResourceIndex}",
-            "jne panelSprLazyRestore",
-            $"mov r12, {(ulong)_nativeState:X}h",
-            "cmp qword [r12], rsi",
-            "je panelSprLazySlotFound",
-            $"add r12, {NativeSlotSize:X}h",
-            "cmp qword [r12], rsi",
-            "jne panelSprLazyRestore",
-
-            "panelSprLazySlotFound:",
-            "cmp byte [r12+30h], 0",
-            "je panelSprLazyRestore",
-            "cmp qword [r12+20h], 0",
-            "jne panelSprLazyRestore",
-            "cmp byte [r12+32h], 0",
-            "jne panelSprLazyRestore",
-            "cmp qword [r12+28h], 0",
-            "je panelSprLazyMarkFailed",
-
-            // Mark before calling so a recursive render path cannot repeat it.
-            "mov byte [r12+32h], 1",
-            "mov rcx, [r12+28h]",
-            $"mov r13, {(ulong)_controllerFilenameState:X}h",
-            "mov rdx, [r13]",
-            "test rdx, rdx",
-            "jz panelSprLazyMarkFailed",
-            "xor r8d, r8d",
-            $"mov rax, {(ulong)findArchiveEntry:X}h",
-            "call rax",
-            "test rax, rax",
-            "jz panelSprLazyMarkFailed",
-            "mov rcx, rax",
-            $"mov rax, {(ulong)createResource:X}h",
-            "call rax",
-            "test rax, rax",
-            "jz panelSprLazyMarkFailed",
-            "mov [r12+20h], rax",
-            "mov byte [r12+32h], 2",
-            "jmp panelSprLazyRestore",
-
-            "panelSprLazyMarkFailed:",
-            "mov byte [r12+32h], 3",
-
-            "panelSprLazyRestore:",
-            "movdqu xmm0, [rsp+20h]",
-            "movdqu xmm1, [rsp+30h]",
-            "movdqu xmm2, [rsp+40h]",
-            "movdqu xmm3, [rsp+50h]",
-            "movdqu xmm4, [rsp+60h]",
-            "movdqu xmm5, [rsp+70h]",
-            "add rsp, 80h",
-            "pop r15",
-            "pop r14",
-            "pop r13",
-            "pop r12",
-            "pop r11",
-            "pop r10",
-            "pop r9",
-            "pop r8",
-            "pop rdi",
-            "pop rsi",
-            "pop rbp",
-            "pop rbx",
-            "pop rdx",
-            "pop rcx",
-            "pop rax",
-            "popfq",
-
-            // Select the already-loaded pointer.
-            "pushfq",
-            "push rax",
             $"cmp ebx, {PanelResourceIndex}",
             "jne panelSprRuntimeDone",
+
             $"mov rax, {(ulong)_nativeState:X}h",
             "cmp qword [rax], rsi",
             "je panelSprRuntimeSlotFound",
+
             $"add rax, {NativeSlotSize:X}h",
             "cmp qword [rax], rsi",
             "jne panelSprRuntimeDone",
 
             "panelSprRuntimeSlotFound:",
-            "cmp byte [rax+30h], 0",
-            "je panelSprRuntimeTryNormal",
-            "cmp byte [rax+31h], 1",
-            "jne panelSprRuntimeTryAttackController",
+            "cmp byte [rax+20h], 0",
+            "je panelSprRuntimeUseBase",
+
+            $"cmp byte [rax+21h], {(byte)InputDevice.Keyboard}",
+            "je panelSprRuntimeUseKeyboard",
+
             "cmp qword [rax+18h], 0",
-            "je panelSprRuntimeTryNormal",
+            "je panelSprRuntimeUseBase",
             "mov rdx, [rax+18h]",
             "jmp panelSprRuntimeSelect",
 
-            "panelSprRuntimeTryAttackController:",
-            "cmp qword [rax+20h], 0",
-            "je panelSprRuntimeTryAttackKeyboard",
-            "mov rdx, [rax+20h]",
-            "jmp panelSprRuntimeSelect",
-
-            "panelSprRuntimeTryAttackKeyboard:",
-            "cmp qword [rax+18h], 0",
-            "je panelSprRuntimeTryNormal",
-            "mov rdx, [rax+18h]",
-            "jmp panelSprRuntimeSelect",
-
-            "panelSprRuntimeTryNormal:",
+            "panelSprRuntimeUseKeyboard:",
             "cmp qword [rax+10h], 0",
-            "je panelSprRuntimeDone",
+            "je panelSprRuntimeUseBase",
             "mov rdx, [rax+10h]",
+            "jmp panelSprRuntimeSelect",
+
+            "panelSprRuntimeUseBase:",
+            "cmp qword [rax+08h], 0",
+            "je panelSprRuntimeDone",
+            "mov rdx, [rax+08h]",
 
             "panelSprRuntimeSelect:",
             "mov [rsi+rbx*8+30h], rdx",
@@ -505,11 +384,13 @@ public sealed class PanelSprFeature : IDisposable
             "panelSprRuntimeDone:",
             "pop rax",
             "popfq",
+
+            // Second overwritten instruction.
             "lea rcx, [rsi+90h]",
         ];
     }
 
-    private void RestoreOriginalSlots()
+    private void RestoreBaseSlots()
     {
         for (int slot = 0; slot < NativeSlotCount; slot++)
         {
@@ -517,11 +398,17 @@ public sealed class PanelSprFeature : IDisposable
             nint table = Marshal.ReadIntPtr(
                 _nativeState,
                 offset + NativeTableOffset);
-            nint original = Marshal.ReadIntPtr(
+            nint baseSpr = Marshal.ReadIntPtr(
                 _nativeState,
-                offset + NativeOriginalOffset);
+                offset + NativeBaseOffset);
+            nint attackKeyboard = Marshal.ReadIntPtr(
+                _nativeState,
+                offset + NativeAttackKeyboardOffset);
+            nint attackController = Marshal.ReadIntPtr(
+                _nativeState,
+                offset + NativeAttackControllerOffset);
 
-            if (table == 0 || original == 0)
+            if (table == 0 || baseSpr == 0)
                 continue;
 
             if (!GuardedNativeMemory.TryRead(
@@ -532,36 +419,18 @@ public sealed class PanelSprFeature : IDisposable
                 continue;
             }
 
-            if (!IsKnownResource(offset, current))
+            if (current != baseSpr &&
+                current != attackKeyboard &&
+                current != attackController)
+            {
                 continue;
+            }
 
             GuardedNativeMemory.TryWrite(
                 table,
                 PanelResourceOffset,
-                original);
+                baseSpr);
         }
-    }
-
-    private bool IsKnownResource(int offset, nint resource)
-    {
-        int[] resourceOffsets =
-        [
-            NativeOriginalOffset,
-            NativeNormalOffset,
-            NativeAttackKeyboardOffset,
-            NativeAttackControllerOffset,
-        ];
-
-        foreach (int resourceOffset in resourceOffsets)
-        {
-            nint known = Marshal.ReadIntPtr(
-                _nativeState,
-                offset + resourceOffset);
-            if (known != 0 && resource == known)
-                return true;
-        }
-
-        return false;
     }
 
     private static nint ResolveHookAddress(
@@ -596,12 +465,13 @@ public sealed class PanelSprFeature : IDisposable
 
             _runtime.AttackTargetActiveChanged -= OnAttackTargetActiveChanged;
             Suspend();
+
+            Marshal.FreeHGlobal(_controllerFilenamePointer);
             Marshal.FreeHGlobal(_attackXboxFilename);
             Marshal.FreeHGlobal(_attackPlayStationFilename);
             Marshal.FreeHGlobal(_attackKeyboardFilename);
-            Marshal.FreeHGlobal(_normalFilename);
-            Marshal.FreeHGlobal(_controllerFilenameState);
             Marshal.FreeHGlobal(_nativeState);
+
             _disposed = true;
         }
     }
