@@ -72,6 +72,14 @@ public unsafe sealed class BattleRuntime
     // reader itself is not sufficient evidence because it also runs beneath
     // Skill, Item, Analysis, and Persona/status.
     private bool _attackForegroundConfirmed;
+    private bool _attackTargetActive;
+
+    /// <summary>
+    /// Raised only when the confirmed Attack-target foreground state changes.
+    /// Panel SPR selection uses this to update a native byte outside the hot
+    /// render hook.
+    /// </summary>
+    public event Action<bool>? AttackTargetActiveChanged;
 
     private int _personaSwitchRules;
     private bool _debugLogging;
@@ -264,7 +272,18 @@ public unsafe sealed class BattleRuntime
     public uint AnalysisR1PassCount;
     public uint AnalysisCloseCount;
 
-    public bool AttackTargetActive;
+    public bool AttackTargetActive
+    {
+        get => _attackTargetActive;
+        set
+        {
+            if (_attackTargetActive == value)
+                return;
+
+            _attackTargetActive = value;
+            AttackTargetActiveChanged?.Invoke(value);
+        }
+    }
     public uint MergedDownMapCount;
     public uint MergedDownLastOriginalInput;
     public uint MergedDownLastMappedInput;
