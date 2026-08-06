@@ -212,7 +212,19 @@ public unsafe sealed class BattleRuntime
     public uint AnalysisR1PassCount;
     public uint AnalysisCloseCount;
 
-    public bool AttackTargetActive;
+    public bool AttackTargetActive
+    {
+        get => _attackTargetActive;
+        set
+        {
+            if (_attackTargetActive == value)
+                return;
+
+            _attackTargetActive = value;
+            AttackTargetActiveChanged?.Invoke(value);
+        }
+    }
+
     public uint MergedDownMapCount;
     public uint MergedDownLastOriginalInput;
     public uint MergedDownLastMappedInput;
