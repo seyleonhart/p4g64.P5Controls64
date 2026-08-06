@@ -2,7 +2,7 @@
   "ModId": "p4g64.P5Controls64",
   "ModName": "Persona 5 Battle Controls 64",
   "ModAuthor": "seyleonhart",
-  "ModVersion": "1.0.0",
+  "ModVersion": "1.1.0",
   "ModDescription": "64-bit Reloaded-II port of Persona 5-style battle controls for Persona 4 Golden.",
   "ModDll": "p4g64.P5Controls64.dll",
   "ModIcon": "Preview.png",
