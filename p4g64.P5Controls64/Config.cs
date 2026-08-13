@@ -16,7 +16,7 @@ public class Config : Configurable<Config>
     [Category("Persona Switching")]
     [DisplayName("Persona Switching Rules")]
     [Description(
-        "Persona 5 follows Persona 5 rules: Infinite Persona switching before 1 More and disabled after 1 More. " +
+        "Persona 5 allows unrestricted Persona switching before 1 More. During 1 More, switching remains unrestricted only if no Persona switching was done before gaining that 1 More. " +
         "Persona 4 follows native Persona 4 Golden rules: One time switching allowed either before or after 1 More. " +
         "Infinite allows unrestricted Persona switching.")]
     [DefaultValue(PersonaSwitchRules.Persona5)]

@@ -6,11 +6,6 @@ using p4g64.P5Controls64.Memory;
 
 namespace p4g64.P5Controls64.Battle;
 
-/// <summary>
-/// Managed translation of the confirmed v22.5.28a AA state machine.
-/// Native hooks call these methods synchronously from the game's battle/input
-/// routines. No timers or worker threads are used.
-/// </summary>
 public unsafe sealed class BattleRuntime
 {
     private const byte NoPendingCommand = 0xFF;
@@ -68,6 +63,9 @@ public unsafe sealed class BattleRuntime
     private nint _personaRequestContext;
     private nint _personaTransitionContext;
     private nint _autoAttackContext;
+    private bool _persona5ChangedBeforeOneMore;
+    private bool _persona5OneMoreUnlocked;
+    private bool _persona5OneMoreSnapshotValid;
 
     public BattleRuntime(
         GameAddresses addresses,
@@ -113,6 +111,9 @@ public unsafe sealed class BattleRuntime
     {
         PersonaSwitchRules previous = CurrentPersonaSwitchRules;
         System.Threading.Volatile.Write(ref _personaSwitchRules, (int)rules);
+
+        if (previous != rules)
+            ResetPersona5TurnState();
 
         if (_debugLogging && previous != rules)
         {
@@ -723,6 +724,7 @@ public unsafe sealed class BattleRuntime
     private void FinalizePersonaEquip(nint fallbackContext)
     {
         PersonaEquipFinalizeCount++;
+        bool personaActuallyChanged = PersonaTarget != 0;
         QueueSkillAfterPersonaExit = false;
         QueuePersonaAfterSkillExit = false;
         QueuedPersonaEntryState = 0;
@@ -756,6 +758,22 @@ public unsafe sealed class BattleRuntime
         }
 
         PersonaEquipFinalizeLastOneMore = oneMore;
+
+        if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5 &&
+            oneMore == 0 &&
+            personaActuallyChanged)
+        {
+            _persona5ChangedBeforeOneMore = true;
+            _persona5OneMoreUnlocked = false;
+            _persona5OneMoreSnapshotValid = false;
+
+            if (_debugLogging)
+            {
+                _logger.WriteLine(
+                    $"{_prefix} Persona 5 pre-1-More change recorded; " +
+                    "future 1 More switching will be locked for this action chain.");
+            }
+        }
 
         if (context != 0)
         {
@@ -936,10 +954,11 @@ public unsafe sealed class BattleRuntime
                         : SkillBattleContextPtr;
 
                 if (context != 0 &&
-                    TryReadDynamic(context, 0x30, out byte oneMore, "queued Skill 1 More state") &&
-                    oneMore == 0)
+                    TryReadDynamic(context, 0x30, out byte oneMore, "queued Skill 1 More state"))
                 {
-                    SetPersonaPermission(context, true);
+                    SetPersonaPermission(
+                        context,
+                        CanSwitchPersona(context, oneMore));
                 }
             }
 
@@ -1367,6 +1386,9 @@ public unsafe sealed class BattleRuntime
             AttackTargetActive = false;
         }
 
+        if (newAction == 5 && previous != 5)
+            ObservePersona5ActionWindow();
+
         if (!AutoAttackEnabled || newAction != 5 || previous == 5)
             return;
 
@@ -1593,6 +1615,7 @@ public unsafe sealed class BattleRuntime
         ActiveBattleContextPtr = 0;
         SkillBattleContextPtr = 0;
         InvalidateActiveActorSnapshot();
+        ResetPersona5TurnState();
         DropStaleContextBoundWork();
     }
 
@@ -1642,14 +1665,80 @@ public unsafe sealed class BattleRuntime
         _autoAttackContext = 0;
     }
 
+    private void ResetPersona5TurnState()
+    {
+        _persona5ChangedBeforeOneMore = false;
+        _persona5OneMoreUnlocked = false;
+        _persona5OneMoreSnapshotValid = false;
+    }
+
+    private void ObservePersona5ActionWindow()
+    {
+        if (CurrentPersonaSwitchRules != PersonaSwitchRules.Persona5)
+            return;
+
+        nint context = ActiveBattleContextPtr;
+        if (context == 0)
+            return;
+
+        if (!TryReadDynamic(
+                context,
+                0x30,
+                out byte oneMore,
+                "Persona 5 action-window 1 More state"))
+        {
+            InvalidateActiveBattleSnapshot("Persona 5 action-window read rejected");
+            return;
+        }
+
+        if (oneMore == 0)
+        {
+            ResetPersona5TurnState();
+            SetPersonaPermission(context, true);
+
+            if (_debugLogging)
+            {
+                _logger.WriteLine(
+                    $"{_prefix} Persona 5 action window: normal action; " +
+                    "pre-1-More change history reset.");
+            }
+
+            return;
+        }
+
+        SnapshotPersona5OneMoreAccess();
+        SetPersonaPermission(context, _persona5OneMoreUnlocked);
+    }
+
+    private void SnapshotPersona5OneMoreAccess()
+    {
+        if (_persona5OneMoreSnapshotValid)
+            return;
+
+        _persona5OneMoreUnlocked = !_persona5ChangedBeforeOneMore;
+        _persona5OneMoreSnapshotValid = true;
+
+        if (_debugLogging)
+        {
+            _logger.WriteLine(
+                $"{_prefix} Persona 5 1 More snapshot: " +
+                $"changedBefore={_persona5ChangedBeforeOneMore}, " +
+                $"unlocked={_persona5OneMoreUnlocked}.");
+        }
+    }
+
     private bool CanSwitchPersona(nint context, byte oneMore)
     {
         PersonaSwitchRules rules = CurrentPersonaSwitchRules;
         bool nativePermission = HasNativePersonaPermission(context);
 
+        if (rules == PersonaSwitchRules.Persona5 && oneMore != 0)
+            SnapshotPersona5OneMoreAccess();
+
         bool allowed = rules switch
         {
-            PersonaSwitchRules.Persona5 => oneMore == 0,
+            PersonaSwitchRules.Persona5 =>
+                oneMore == 0 || _persona5OneMoreUnlocked,
             PersonaSwitchRules.Persona4 => nativePermission,
             PersonaSwitchRules.Infinite => true,
             _ => false,
@@ -1855,6 +1944,7 @@ public unsafe sealed class BattleRuntime
         ItemInputActive = false;
         ItemSubmenuDepth = 0;
         ActionObjectPtr = 0;
+        ResetPersona5TurnState();
 
         _pendingMainCommandContext = 0;
         _returnToAttackAfterItemContext = 0;
