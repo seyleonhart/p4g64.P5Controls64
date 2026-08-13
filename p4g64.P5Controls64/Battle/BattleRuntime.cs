@@ -29,7 +29,6 @@ public unsafe sealed class BattleRuntime
     private const uint CircleMask = 0x4000;
     private const uint SquareMask = 0x8000;
 
-    // Down is excluded because it is a continuous hold-to-Next mapping.
     private const uint AttackShortcutReleaseMask =
         TriangleMask | SquareMask | CircleMask | UpMask | SelectMask;
 
@@ -63,9 +62,16 @@ public unsafe sealed class BattleRuntime
     private nint _personaRequestContext;
     private nint _personaTransitionContext;
     private nint _autoAttackContext;
-    private bool _persona5ChangedBeforeOneMore;
-    private bool _persona5OneMoreUnlocked;
-    private bool _persona5OneMoreSnapshotValid;
+
+    // Persona 5 policy state. P4G's native Persona permission bit is kept
+    // consumed after a confirmed change and therefore doubles as the
+    // authoritative next-turn reset signal. The separate one-More grant is
+    // grandfathered only for the currently active 1 More.
+    private bool _persona5ChangedThisTurn;
+    private bool _persona5CurrentOneMoreUnlocked;
+    private bool _persona5TemporaryPermissionGrant;
+    private bool _persona5EquipConfirmationRecorded;
+    private uint _persona5CommandPhaseSerial;
 
     public BattleRuntime(
         GameAddresses addresses,
@@ -113,7 +119,7 @@ public unsafe sealed class BattleRuntime
         System.Threading.Volatile.Write(ref _personaSwitchRules, (int)rules);
 
         if (previous != rules)
-            ResetPersona5TurnState();
+            ResetPersona5PolicyState();
 
         if (_debugLogging && previous != rules)
         {
@@ -331,6 +337,8 @@ public unsafe sealed class BattleRuntime
         if (_specialPromptGlyphHeartbeatReader?.Invoke() == true)
             MarkSpecialConfirmPromptActive();
 
+        ObservePersona5BattleHeartbeat("merged input");
+
         if (!IsBattleInputContextActive())
         {
             MergedInputCurrent = originalInput;
@@ -413,6 +421,7 @@ public unsafe sealed class BattleRuntime
             }
             else if (ControllerState == 2 && (pressed & CrossMask) != 0)
             {
+                MarkPersona5EquipConfirmed();
                 ArmQueueSkillAfterPersonaExit();
                 ControllerState = 3;
                 ForcedPersonaState = 2;
@@ -597,6 +606,7 @@ public unsafe sealed class BattleRuntime
                 }
                 else if (PersonaEquipEnabled && (pressed & CrossMask) != 0)
                 {
+                    MarkPersona5EquipConfirmed();
                     ArmQueueSkillAfterPersonaExit();
                     ControllerState = 3;
                     ForcedPersonaState = 2;
@@ -724,7 +734,6 @@ public unsafe sealed class BattleRuntime
     private void FinalizePersonaEquip(nint fallbackContext)
     {
         PersonaEquipFinalizeCount++;
-        bool personaActuallyChanged = PersonaTarget != 0;
         QueueSkillAfterPersonaExit = false;
         QueuePersonaAfterSkillExit = false;
         QueuedPersonaEntryState = 0;
@@ -759,34 +768,23 @@ public unsafe sealed class BattleRuntime
 
         PersonaEquipFinalizeLastOneMore = oneMore;
 
-        if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5 &&
-            oneMore == 0 &&
-            personaActuallyChanged)
+        PersonaSwitchRules rules = CurrentPersonaSwitchRules;
+        if (rules == PersonaSwitchRules.Persona5)
         {
-            _persona5ChangedBeforeOneMore = true;
-            _persona5OneMoreUnlocked = false;
-            _persona5OneMoreSnapshotValid = false;
+            MarkPersona5EquipConfirmed();
+            _persona5TemporaryPermissionGrant = false;
 
-            if (_debugLogging)
-            {
-                _logger.WriteLine(
-                    $"{_prefix} Persona 5 pre-1-More change recorded; " +
-                    "future 1 More switching will be locked for this action chain.");
-            }
-        }
-
-        if (context != 0)
-        {
-            if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona4)
-            {
+            if (context != 0)
                 SetPersonaPermission(context, false);
-            }
-            else
-            {
-                SetPersonaPermission(
-                    context,
-                    CanSwitchPersona(context, oneMore));
-            }
+
+        }
+        else if (context != 0 && rules == PersonaSwitchRules.Persona4)
+        {
+            SetPersonaPermission(context, false);
+        }
+        else if (context != 0 && rules == PersonaSwitchRules.Infinite)
+        {
+            SetPersonaPermission(context, true);
         }
 
         ResetPersonaSelection();
@@ -839,12 +837,16 @@ public unsafe sealed class BattleRuntime
 
         PersonaRequestLastOneMore = oneMore;
 
+        if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5)
+            _persona5EquipConfirmationRecorded = false;
+
         if (!CanSwitchPersona(context, oneMore))
         {
-            if (context != 0 &&
-                CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5)
+            if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5)
             {
-                SetPersonaPermission(context, false);
+                _persona5TemporaryPermissionGrant = false;
+                if (context != 0)
+                    SetPersonaPermission(context, false);
             }
 
             ControllerState = 0;
@@ -878,6 +880,9 @@ public unsafe sealed class BattleRuntime
         if (context != 0 &&
             CurrentPersonaSwitchRules != PersonaSwitchRules.Persona4)
         {
+            if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5)
+                _persona5TemporaryPermissionGrant = true;
+
             SetPersonaPermission(context, true);
         }
         PersonaStableTicks = 0;
@@ -945,21 +950,27 @@ public unsafe sealed class BattleRuntime
             if (!TryWriteMainMenuCommand(menuObject, CommandSkill, "queued Skill dispatch"))
                 return nativeState;
 
-            if (ControllerState == 3 &&
-                CurrentPersonaSwitchRules != PersonaSwitchRules.Persona4)
-            {
-                nint context =
-                    ActiveBattleContextPtr != 0
-                        ? ActiveBattleContextPtr
-                        : SkillBattleContextPtr;
+            nint personaReturnContext =
+                ActiveBattleContextPtr != 0
+                    ? ActiveBattleContextPtr
+                    : SkillBattleContextPtr;
 
-                if (context != 0 &&
-                    TryReadDynamic(context, 0x30, out byte oneMore, "queued Skill 1 More state"))
-                {
-                    SetPersonaPermission(
-                        context,
-                        CanSwitchPersona(context, oneMore));
-                }
+            PersonaSwitchRules returnRules = CurrentPersonaSwitchRules;
+            if (returnRules == PersonaSwitchRules.Persona5)
+            {
+                if (ControllerState == 3)
+                    MarkPersona5EquipConfirmed();
+
+                _persona5TemporaryPermissionGrant = false;
+                if (personaReturnContext != 0 && _persona5ChangedThisTurn)
+                    SetPersonaPermission(personaReturnContext, false);
+
+            }
+            else if (returnRules == PersonaSwitchRules.Infinite &&
+                     ControllerState == 3 &&
+                     personaReturnContext != 0)
+            {
+                SetPersonaPermission(personaReturnContext, true);
             }
 
             ControllerState = 0;
@@ -1337,6 +1348,19 @@ public unsafe sealed class BattleRuntime
             return;
         }
 
+        bool actorChanged = ActiveActorId != 0 && ActiveActorId != actorId;
+        if (CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5 && actorChanged)
+        {
+            if (_debugLogging)
+            {
+                _logger.WriteLine(
+                    $"{_prefix} Persona 5 turn state reset: active actor changed " +
+                    $"{ActiveActorId} -> {actorId}.");
+            }
+
+            ResetPersona5PolicyState();
+        }
+
         bool contextChanged = ActiveBattleContextPtr != battleContext;
 
         if (contextChanged)
@@ -1355,6 +1379,8 @@ public unsafe sealed class BattleRuntime
         ActiveActorPtr = actor;
         ActiveActorStatus = actorStatus;
         ActiveActorId = actorId;
+
+        ObservePersona5BattleHeartbeat("actor capture");
 
         if (AutoAttackEnabled && !AutoAttackInitialized && ActiveActorStatus == 0 && ActiveActorId != 0)
         {
@@ -1380,14 +1406,41 @@ public unsafe sealed class BattleRuntime
         ActionObjectPtr = actionObject;
         LastActionId = newAction;
 
+        ObservePersona5BattleHeartbeat("action state");
+
+        if (newAction == 5 && previous != 5)
+        {
+            bool personaReturnInProgress =
+                previous == 30 ||
+                ControllerState != 0 ||
+                PersonaRequestPending ||
+                QueuePersonaAfterSkillExit ||
+                QueueSkillAfterPersonaExit ||
+                _persona5TemporaryPermissionGrant;
+
+            if (!personaReturnInProgress)
+            {
+                OnPersona5CommandPhaseStart(previous);
+            }
+            else if (_debugLogging &&
+                     CurrentPersonaSwitchRules == PersonaSwitchRules.Persona5 &&
+                     _persona5ChangedThisTurn)
+            {
+                _logger.WriteLine(
+                    $"{_prefix} Persona 5 action-5 transition ignored as Persona return: " +
+                    $"previousAction={previous}, controllerState={ControllerState}, " +
+                    $"requestPending={PersonaRequestPending}, " +
+                    $"queuePersona={QueuePersonaAfterSkillExit}, " +
+                    $"queueSkill={QueueSkillAfterPersonaExit}, " +
+                    $"temporaryGrant={_persona5TemporaryPermissionGrant}.");
+            }
+        }
+
         if (previous != newAction)
         {
             AttackShortcutReady = false;
             AttackTargetActive = false;
         }
-
-        if (newAction == 5 && previous != 5)
-            ObservePersona5ActionWindow();
 
         if (!AutoAttackEnabled || newAction != 5 || previous == 5)
             return;
@@ -1615,7 +1668,6 @@ public unsafe sealed class BattleRuntime
         ActiveBattleContextPtr = 0;
         SkillBattleContextPtr = 0;
         InvalidateActiveActorSnapshot();
-        ResetPersona5TurnState();
         DropStaleContextBoundWork();
     }
 
@@ -1663,86 +1715,150 @@ public unsafe sealed class BattleRuntime
         _personaRequestContext = 0;
         _personaTransitionContext = 0;
         _autoAttackContext = 0;
+        ResetPersona5PolicyState();
     }
 
-    private void ResetPersona5TurnState()
+    private void ResetPersona5PolicyState()
     {
-        _persona5ChangedBeforeOneMore = false;
-        _persona5OneMoreUnlocked = false;
-        _persona5OneMoreSnapshotValid = false;
+        _persona5ChangedThisTurn = false;
+        _persona5CurrentOneMoreUnlocked = false;
+        _persona5TemporaryPermissionGrant = false;
+        _persona5EquipConfirmationRecorded = false;
+        _persona5CommandPhaseSerial = 0;
     }
 
-    private void ObservePersona5ActionWindow()
+    private void MarkPersona5EquipConfirmed()
     {
-        if (CurrentPersonaSwitchRules != PersonaSwitchRules.Persona5)
+        if (CurrentPersonaSwitchRules != PersonaSwitchRules.Persona5 ||
+            _persona5EquipConfirmationRecorded)
+        {
             return;
+        }
+
+        _persona5EquipConfirmationRecorded = true;
+        byte oneMore = PersonaRequestLastOneMore;
+
+        if (!_persona5ChangedThisTurn && oneMore != 0)
+            _persona5CurrentOneMoreUnlocked = true;
+
+        _persona5ChangedThisTurn = true;
+
+        if (oneMore == 0)
+            _persona5CurrentOneMoreUnlocked = false;
+
+        if (_debugLogging)
+        {
+            _logger.WriteLine(
+                $"{_prefix} Persona 5 confirmed Persona change: " +
+                $"oneMore={oneMore}, commandPhase={_persona5CommandPhaseSerial}, " +
+                $"currentOneMoreUnlocked={_persona5CurrentOneMoreUnlocked}; " +
+                "all later 1 Mores in this actor turn will lock.");
+        }
+    }
+
+    private void ObservePersona5BattleHeartbeat(string source)
+    {
+        if (CurrentPersonaSwitchRules != PersonaSwitchRules.Persona5 ||
+            !_persona5ChangedThisTurn ||
+            _persona5TemporaryPermissionGrant)
+        {
+            return;
+        }
 
         nint context = ActiveBattleContextPtr;
         if (context == 0)
             return;
 
-        if (!TryReadDynamic(
-                context,
-                0x30,
-                out byte oneMore,
-                "Persona 5 action-window 1 More state"))
-        {
-            InvalidateActiveBattleSnapshot("Persona 5 action-window read rejected");
-            return;
-        }
-
-        if (oneMore == 0)
-        {
-            ResetPersona5TurnState();
-            SetPersonaPermission(context, true);
-
-            if (_debugLogging)
-            {
-                _logger.WriteLine(
-                    $"{_prefix} Persona 5 action window: normal action; " +
-                    "pre-1-More change history reset.");
-            }
-
-            return;
-        }
-
-        SnapshotPersona5OneMoreAccess();
-        SetPersonaPermission(context, _persona5OneMoreUnlocked);
+        TryResetPersona5TurnFromNativePermission(context, source);
     }
 
-    private void SnapshotPersona5OneMoreAccess()
+    private bool TryResetPersona5TurnFromNativePermission(nint context, string source)
     {
-        if (_persona5OneMoreSnapshotValid)
-            return;
+        if (CurrentPersonaSwitchRules != PersonaSwitchRules.Persona5 ||
+            !_persona5ChangedThisTurn ||
+            _persona5TemporaryPermissionGrant ||
+            context == 0 ||
+            !HasNativePersonaPermission(context))
+        {
+            return false;
+        }
 
-        _persona5OneMoreUnlocked = !_persona5ChangedBeforeOneMore;
-        _persona5OneMoreSnapshotValid = true;
+        _persona5ChangedThisTurn = false;
+        _persona5CurrentOneMoreUnlocked = false;
+        _persona5EquipConfirmationRecorded = false;
+        _persona5CommandPhaseSerial = 0;
 
         if (_debugLogging)
         {
             _logger.WriteLine(
-                $"{_prefix} Persona 5 1 More snapshot: " +
-                $"changedBefore={_persona5ChangedBeforeOneMore}, " +
-                $"unlocked={_persona5OneMoreUnlocked}.");
+                $"{_prefix} Persona 5 actor-turn reset from native Persona " +
+                $"permission restore ({source}).");
+        }
+
+        return true;
+    }
+
+    private void OnPersona5CommandPhaseStart(ushort previousAction)
+    {
+        if (CurrentPersonaSwitchRules != PersonaSwitchRules.Persona5)
+            return;
+
+        unchecked { _persona5CommandPhaseSerial++; }
+
+        nint context = ActiveBattleContextPtr;
+        if (TryResetPersona5TurnFromNativePermission(context, "action 5 command phase"))
+            return;
+
+        if (!_persona5ChangedThisTurn)
+            return;
+
+        bool wasUnlocked = _persona5CurrentOneMoreUnlocked;
+        _persona5CurrentOneMoreUnlocked = false;
+
+        if (_debugLogging)
+        {
+            _logger.WriteLine(
+                $"{_prefix} Persona 5 later command phase: " +
+                $"previousAction={previousAction}, phase={_persona5CommandPhaseSerial}, " +
+                $"clearedGrandfather={wasUnlocked}; later 1 Mores locked.");
         }
     }
 
     private bool CanSwitchPersona(nint context, byte oneMore)
     {
         PersonaSwitchRules rules = CurrentPersonaSwitchRules;
-        bool nativePermission = HasNativePersonaPermission(context);
 
-        if (rules == PersonaSwitchRules.Persona5 && oneMore != 0)
-            SnapshotPersona5OneMoreAccess();
+        bool nativePermission = false;
+        bool allowed;
 
-        bool allowed = rules switch
+        if (rules == PersonaSwitchRules.Persona5)
         {
-            PersonaSwitchRules.Persona5 =>
-                oneMore == 0 || _persona5OneMoreUnlocked,
-            PersonaSwitchRules.Persona4 => nativePermission,
-            PersonaSwitchRules.Infinite => true,
-            _ => false,
-        };
+            TryResetPersona5TurnFromNativePermission(context, "Persona request");
+
+            if (oneMore == 0)
+            {
+                allowed = true;
+            }
+            else if (!_persona5ChangedThisTurn)
+            {
+                _persona5CurrentOneMoreUnlocked = true;
+                allowed = true;
+            }
+            else
+            {
+                allowed = _persona5CurrentOneMoreUnlocked;
+            }
+        }
+        else
+        {
+            nativePermission = HasNativePersonaPermission(context);
+            allowed = rules switch
+            {
+                PersonaSwitchRules.Persona4 => nativePermission,
+                PersonaSwitchRules.Infinite => true,
+                _ => false,
+            };
+        }
 
         PersonaPolicyLastOneMore = oneMore;
         PersonaPolicyLastDecision = allowed
@@ -1750,6 +1866,15 @@ public unsafe sealed class BattleRuntime
             : rules == PersonaSwitchRules.Persona5 && oneMore != 0
                 ? (byte)2
                 : (byte)3;
+
+        if (_debugLogging && rules == PersonaSwitchRules.Persona5)
+        {
+            _logger.WriteLine(
+                $"{_prefix} Persona 5 policy: oneMore={oneMore}, " +
+                $"changedThisTurn={_persona5ChangedThisTurn}, " +
+                $"currentOneMoreUnlocked={_persona5CurrentOneMoreUnlocked}, " +
+                $"commandPhase={_persona5CommandPhaseSerial}, allowed={allowed}.");
+        }
 
         return allowed;
     }
@@ -1944,7 +2069,6 @@ public unsafe sealed class BattleRuntime
         ItemInputActive = false;
         ItemSubmenuDepth = 0;
         ActionObjectPtr = 0;
-        ResetPersona5TurnState();
 
         _pendingMainCommandContext = 0;
         _returnToAttackAfterItemContext = 0;
