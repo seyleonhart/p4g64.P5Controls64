@@ -99,7 +99,7 @@ public sealed class PanelSprFeature : IDisposable
         _attackXboxFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_xbox.spr");
         _attackXbox360Filename = Marshal.StringToHGlobalAnsi(
-            "p4p_com01x2_attack_xbox.spr");
+            "p4p_com01x2_attack_xbox360.spr");
         _attackSwitchFilename = Marshal.StringToHGlobalAnsi(
             "p4p_com01x2_attack_switch.spr");
         _attackSteamFilename = Marshal.StringToHGlobalAnsi(
