@@ -10,14 +10,7 @@ using p4g64.P5Controls64.Memory;
 using p4g64.P5Controls64.Template;
 
 namespace p4g64.P5Controls64;
-/// <summary>
-/// Persona 5-style battle controls for Persona 4 Golden x64.
-/// This build ports the complete confirmed v22.5.28a functional prototype
-/// and adds Milestone 6 Persona-switch policies: Persona 5, Persona 4, and
-/// Infinite. It includes automatic Attack, device-aware main shortcuts,
-/// contextual R1/Next, Skill/Item/Analysis unwind, Persona switching, Rush,
-/// and shared AOA/Follow-Up confirmation and prompts.
-/// </summary>
+
 public class Mod : ModBase
 {
     private readonly IModLoader _modLoader;
@@ -60,8 +53,6 @@ public class Mod : ModBase
                 _prefix,
                 _configuration.DebugLogging,
                 _configuration.PersonaSwitchRules);
-            runtime.SetSwitchFaceButtonLayout(
-                _configuration.PanelControllerStyle == PanelControllerStyle.Switch);
 
             _battleHooks = new BattleHooksFeature(
                 _hooks,
@@ -82,8 +73,7 @@ public class Mod : ModBase
 
             runtime.SetSpecialPromptGlyphHeartbeatReader(
                 _promptAndRush.ConsumeSpecialPromptGlyphHeartbeat);
-            // Install native state hooks before subscribing to input so every
-            // source event has an initialized battle-state destination.
+                
             _battleHooks.Start();
             _promptAndRush.Start(
                 _configuration.SpecialConfirmStyle);
@@ -93,7 +83,6 @@ public class Mod : ModBase
             _inputLibrary = new InputLibraryBridge(_modLoader, _logger, _prefix);
             _inputLibrary.InputReceived += OnInputReceived;
             _inputLibrary.Start();
-            _logger.WriteLine($"{_prefix} Milestones 1-6 initialized from confirmed AA v22.5.28a.");
             _logger.WriteLine($"{_prefix} Persona policy: {_configuration.PersonaSwitchRules}.");
         }
         catch (Exception ex)
@@ -114,8 +103,6 @@ public class Mod : ModBase
             configuration.SpecialConfirmStyle);
         _panelSpr?.ApplyConfiguration(
             configuration.PanelControllerStyle);
-        _battleHooks?.Runtime.SetSwitchFaceButtonLayout(
-            configuration.PanelControllerStyle == PanelControllerStyle.Switch);
         _battleHooks?.Runtime.SetDebugLogging(configuration.DebugLogging);
         _battleHooks?.Runtime.SetPersonaSwitchRules(configuration.PersonaSwitchRules);
         _logger.WriteLine(

@@ -97,7 +97,7 @@ public sealed class PromptAndRushFeature : IDisposable
             _active = false;
 
             _logger.WriteLine(
-                $"{_prefix} Prompt input patch and AA-ported glyph patch suspended.");
+                $"{_prefix} Prompt input patch and glyph patch suspended.");
         }
     }
 
