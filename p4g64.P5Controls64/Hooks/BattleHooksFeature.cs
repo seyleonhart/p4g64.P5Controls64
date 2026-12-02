@@ -47,6 +47,7 @@ public sealed class BattleHooksFeature : IDisposable
     private readonly ILogger _logger;
     private readonly string _prefix;
     private readonly BattleRuntime _runtime;
+    private readonly ActorVisibilityFeature? _actorVisibility;
 
     private readonly IAsmHook _menuSelectionHook;
     private readonly IAsmHook _personaStateHook;
@@ -145,12 +146,15 @@ public sealed class BattleHooksFeature : IDisposable
             (long)addresses.AttackTargetInput,
             AsmHookBehaviour.DoNotExecuteOriginal);
 
+        _actorVisibility = ActorVisibilityFeature.TryCreate(hooks, logger, prefix, addresses.ActorOpacityHook);
+
         string actorCall = hooks.Utilities.GetAbsoluteCallMnemonics(
             OnActorCapture,
             out _actorCaptureWrapper);
         _actorCaptureHook = hooks.CreateAsmHook(
             PreservedCall(
-                ["mov rcx, rdi", "mov rdx, rax"],
+                (_actorVisibility?.CaptureInstructions ?? Array.Empty<string>())
+                    .Concat(["mov rcx, rdi", "mov rdx, rax"]).ToArray(),
                 actorCall),
             (long)addresses.ActorAvailabilityHook,
             AsmHookBehaviour.ExecuteFirst);
@@ -229,6 +233,9 @@ public sealed class BattleHooksFeature : IDisposable
 
     public BattleRuntime Runtime => _runtime;
 
+    public void SetShowActiveCharacter(bool enabled)
+        => _actorVisibility?.ApplyConfiguration(enabled);
+
     public void Start()
     {
         ThrowIfDisposed();
@@ -248,6 +255,7 @@ public sealed class BattleHooksFeature : IDisposable
         _mergedInputHook.Activate();
         _skillBaseInputHook.Activate();
         _active = true;
+        _actorVisibility?.Start();
 
         _logger.WriteLine($"{_prefix} Battle hooks activated.");
     }
@@ -259,6 +267,7 @@ public sealed class BattleHooksFeature : IDisposable
         if (!_active)
             return;
 
+        _actorVisibility?.Suspend();
         _skillBaseInputHook.Disable();
         _rushPrimaryInputHook.Disable();
         _rushCombinedInputHook.Disable();
@@ -266,6 +275,7 @@ public sealed class BattleHooksFeature : IDisposable
         _mergedInputHook.Disable();
         _actionStateHook.Disable();
         _actorCaptureHook.Disable();
+        _actorVisibility?.ClearCapturedActor();
         _attackInputHook.Disable();
         _combinedBattleHook.Disable();
         _skillStateHook.Disable();
@@ -291,11 +301,13 @@ public sealed class BattleHooksFeature : IDisposable
         _skillStateHook.Enable();
         _combinedBattleHook.Enable();
         _attackInputHook.Enable();
+        _actorVisibility?.ClearCapturedActor();
         _actorCaptureHook.Enable();
         _actionStateHook.Enable();
         _mergedInputHook.Enable();
         _skillBaseInputHook.Enable();
         _active = true;
+        _actorVisibility?.Resume();
 
         _logger.WriteLine($"{_prefix} Battle hooks resumed.");
     }
@@ -429,6 +441,7 @@ public sealed class BattleHooksFeature : IDisposable
             return;
 
         Suspend();
+        _actorVisibility?.Dispose();
         _disposed = true;
     }
 }

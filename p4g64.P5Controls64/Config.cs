@@ -30,6 +30,12 @@ public class Config : Configurable<Config>
     [DefaultValue(PanelControllerStyle.PS4)]
     public PanelControllerStyle PanelControllerStyle { get; set; } =
         PanelControllerStyle.PS4;
+    [Category("Battle Presentation")]
+    [DisplayName("Show Active Character")]
+    [Description("Keeps the active character visible during targeting while retaining the original battle camera.")]
+    [DefaultValue(true)]
+    public bool ShowActiveCharacter { get; set; } = true;
+
     [Category("Diagnostics")]
     [DisplayName("Debug Logging")]
     [Description("Log Input Library events, device-specific command mapping, and Persona-policy decisions.")]

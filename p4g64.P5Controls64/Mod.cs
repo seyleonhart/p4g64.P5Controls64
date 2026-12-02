@@ -74,6 +74,7 @@ public class Mod : ModBase
             runtime.SetSpecialPromptGlyphHeartbeatReader(
                 _promptAndRush.ConsumeSpecialPromptGlyphHeartbeat);
                 
+            _battleHooks.SetShowActiveCharacter(_configuration.ShowActiveCharacter);
             _battleHooks.Start();
             _promptAndRush.Start(
                 _configuration.SpecialConfirmStyle);
@@ -103,12 +104,13 @@ public class Mod : ModBase
             configuration.SpecialConfirmStyle);
         _panelSpr?.ApplyConfiguration(
             configuration.PanelControllerStyle);
+        _battleHooks?.SetShowActiveCharacter(configuration.ShowActiveCharacter);
         _battleHooks?.Runtime.SetDebugLogging(configuration.DebugLogging);
         _battleHooks?.Runtime.SetPersonaSwitchRules(configuration.PersonaSwitchRules);
         _logger.WriteLine(
             $"{_prefix} Configuration updated: confirm={configuration.SpecialConfirmStyle}, " +
             $"glyphs=automatic, rushGlyph=always Options, " +
-            $"persona={configuration.PersonaSwitchRules}.");
+            $"persona={configuration.PersonaSwitchRules}, showActiveCharacter={configuration.ShowActiveCharacter}.");
     }
     public override bool CanSuspend() => true;
     public override bool CanUnload() => true;

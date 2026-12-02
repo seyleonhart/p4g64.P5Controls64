@@ -13,6 +13,7 @@ public sealed record GameAddresses(
     nint CombinedBattleHook,
     nint AttackTargetInput,
     nint ActorAvailabilityHook,
+    nint ActorOpacityHook,
     nint ActionStateHook,
     nint MergedInputWriter,
     nint SkillBaseInputReader,
@@ -68,6 +69,20 @@ public sealed record GameAddresses(
             "Actor availability hook",
             0x099278,
             [0x80, 0xB8, 0xA2, 0x00, 0x00, 0x00, 0x00]);
+
+        // Optional presentation feature: a mismatched site must not disable the controls.
+        nint actorOpacityHook = 0;
+        try
+        {
+            actorOpacityHook = scanner.ResolveRva(
+                "Actor opacity update",
+                0x0C9B49,
+                [0x83, 0x8B, 0x98, 0x00, 0x00, 0x00, 0x04]);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            logger.WriteLine($"{prefix} Active character visibility unavailable: {ex.Message}");
+        }
 
         nint actionHook = scanner.ResolveRva(
             "Native action-state hook",
@@ -155,6 +170,7 @@ public sealed record GameAddresses(
         logger.WriteLine($"{prefix}   CombinedBattleHook       = 0x{combinedBattle:X}");
         logger.WriteLine($"{prefix}   AttackTargetInput        = 0x{attackTarget:X}");
         logger.WriteLine($"{prefix}   ActorAvailabilityHook    = 0x{actorHook:X}");
+        logger.WriteLine($"{prefix}   ActorOpacityHook         = 0x{actorOpacityHook:X}");
         logger.WriteLine($"{prefix}   ActionStateHook          = 0x{actionHook:X}");
         logger.WriteLine($"{prefix}   MergedInputWriter        = 0x{mergedWriter:X}");
         logger.WriteLine($"{prefix}   SkillBaseInputReader     = 0x{skillBase:X}");
@@ -180,6 +196,7 @@ public sealed record GameAddresses(
             combinedBattle,
             attackTarget,
             actorHook,
+            actorOpacityHook,
             actionHook,
             mergedWriter,
             skillBase,
