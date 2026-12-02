@@ -48,6 +48,7 @@ public sealed class BattleHooksFeature : IDisposable
     private readonly string _prefix;
     private readonly BattleRuntime _runtime;
     private readonly ActorVisibilityFeature? _actorVisibility;
+    private readonly BattleWindowAnimationFix? _windowAnimationFix;
 
     private readonly IAsmHook _menuSelectionHook;
     private readonly IAsmHook _personaStateHook;
@@ -147,6 +148,7 @@ public sealed class BattleHooksFeature : IDisposable
             AsmHookBehaviour.DoNotExecuteOriginal);
 
         _actorVisibility = ActorVisibilityFeature.TryCreate(hooks, logger, prefix, addresses.ActorOpacityHook);
+        _windowAnimationFix = BattleWindowAnimationFix.TryCreate(hooks, logger, prefix, addresses.BattleWindowCloseHook);
 
         string actorCall = hooks.Utilities.GetAbsoluteCallMnemonics(
             OnActorCapture,
@@ -256,6 +258,7 @@ public sealed class BattleHooksFeature : IDisposable
         _skillBaseInputHook.Activate();
         _active = true;
         _actorVisibility?.Start();
+        _windowAnimationFix?.Start();
 
         _logger.WriteLine($"{_prefix} Battle hooks activated.");
     }
@@ -267,6 +270,7 @@ public sealed class BattleHooksFeature : IDisposable
         if (!_active)
             return;
 
+        _windowAnimationFix?.Suspend();
         _actorVisibility?.Suspend();
         _skillBaseInputHook.Disable();
         _rushPrimaryInputHook.Disable();
@@ -308,6 +312,7 @@ public sealed class BattleHooksFeature : IDisposable
         _skillBaseInputHook.Enable();
         _active = true;
         _actorVisibility?.Resume();
+        _windowAnimationFix?.Start();
 
         _logger.WriteLine($"{_prefix} Battle hooks resumed.");
     }
@@ -441,6 +446,7 @@ public sealed class BattleHooksFeature : IDisposable
             return;
 
         Suspend();
+        _windowAnimationFix?.Dispose();
         _actorVisibility?.Dispose();
         _disposed = true;
     }

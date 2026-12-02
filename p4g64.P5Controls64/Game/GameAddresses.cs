@@ -14,6 +14,7 @@ public sealed record GameAddresses(
     nint AttackTargetInput,
     nint ActorAvailabilityHook,
     nint ActorOpacityHook,
+    nint BattleWindowCloseHook,
     nint ActionStateHook,
     nint MergedInputWriter,
     nint SkillBaseInputReader,
@@ -82,6 +83,26 @@ public sealed record GameAddresses(
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
         {
             logger.WriteLine($"{prefix} Active character visibility unavailable: {ex.Message}");
+        }
+
+        // Validate the native window lookup as well as the closing instruction.
+        // A mismatched optional presentation hook must not disable battle controls.
+        nint battleWindowCloseHook = 0;
+        try
+        {
+            scanner.ResolveRva(
+                "Battle window parent lookup",
+                0x049DAD,
+                [0x48, 0x8B, 0x82, 0xE8, 0x14, 0x00, 0x00,
+                 0xBA, 0x06, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x48, 0x48]);
+            battleWindowCloseHook = scanner.ResolveRva(
+                "Battle window closing animation",
+                0x049DBD,
+                [0x83, 0x89, 0xCC, 0x00, 0x00, 0x00, 0x01]);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            logger.WriteLine($"{prefix} Battle window animation fix unavailable: {ex.Message}");
         }
 
         nint actionHook = scanner.ResolveRva(
@@ -171,6 +192,7 @@ public sealed record GameAddresses(
         logger.WriteLine($"{prefix}   AttackTargetInput        = 0x{attackTarget:X}");
         logger.WriteLine($"{prefix}   ActorAvailabilityHook    = 0x{actorHook:X}");
         logger.WriteLine($"{prefix}   ActorOpacityHook         = 0x{actorOpacityHook:X}");
+        logger.WriteLine($"{prefix}   BattleWindowCloseHook    = 0x{battleWindowCloseHook:X}");
         logger.WriteLine($"{prefix}   ActionStateHook          = 0x{actionHook:X}");
         logger.WriteLine($"{prefix}   MergedInputWriter        = 0x{mergedWriter:X}");
         logger.WriteLine($"{prefix}   SkillBaseInputReader     = 0x{skillBase:X}");
@@ -197,6 +219,7 @@ public sealed record GameAddresses(
             attackTarget,
             actorHook,
             actorOpacityHook,
+            battleWindowCloseHook,
             actionHook,
             mergedWriter,
             skillBase,
