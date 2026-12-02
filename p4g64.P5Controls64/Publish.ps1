@@ -168,7 +168,7 @@ param (
 
     ## => User: Delta Config
     # Pick one and configure settings below.
-    $MetadataFileName = "Sewer56.Update.ReleaseMetadata.json",
+    $MetadataFileName = "p4g64.P5Controls64.ReleaseMetadata.json",
     $UseGitHubDelta = $False, # GitHub Releases
     $UseGameBananaDelta = $False,
     $UseNuGetDelta = $False,
@@ -178,7 +178,7 @@ param (
     $GitHubFallbackPattern = "", # For migrating from legacy build script.
     $GitHubInheritVersionFromTag = $True, # Uses version determined from release tag as opposed to metadata file in latest release.
 
-    $GameBananaItemId = 333681, # From mod page URL.
+    $GameBananaItemId = 699816, # From mod page URL.
 
     $NuGetPackageId = "p4g64.P5Controls64",
     $NuGetFeedUrl = "https://packages.sewer56.moe/v3/index.json",
